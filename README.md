@@ -32,7 +32,7 @@ v0.1（2026-12-23）｜ Java 21 · Spring Boot 3.5.16 · OpenCV (bytedeco) YuNet
 - 首次需联网（下载约 1.3GB；无需管理员权限，不写 C 盘），之后重跑同样的命令只做检查和复用；已有资源自动跳过。
 - 不需要手工安装 Maven/JDK/Node/Python；离线可用 -JdkZip / -OfiqZip（见运行手册）。
 - 其它模式：start.cmd test（默认 81 tests）、start.cmd build、start.cmd bootstrap、start.cmd --help。
-- 常用环境变量：PORT（默认 8080）、APP_STATE_FILE、OFIQ_INTEGRATION=true（跑实 OFIQ 集成测试）、APP_QUALITY_PROVIDER=heuristic（切回旧门禁）、SERVER_ADDRESS=0.0.0.0（局域网演示；默认只监听本机 127.0.0.1，因为无鉴权）。
+- 常用环境变量：PORT（不设时用 application.yml 的 server.port，当前 8080）、APP_STATE_FILE、OFIQ_INTEGRATION=true（跑实 OFIQ 集成测试）、APP_QUALITY_PROVIDER=heuristic（切回旧门禁）、SERVER_ADDRESS=0.0.0.0（局域网演示；默认只监听本机 127.0.0.1，因为无鉴权）。
 - 默认 provider=ofiq 下每次建档/核验都会启动一次 OFIQSampleApp.exe：**单请求约 6 s**（约 5.5 s 模型初始化 + 0.4–0.6 s 评估）。阈值未标定，仅原型。
 - 下载/解压的 JDK、Maven 缓存、临时文件都在 .runtime\；模型在 models\，OFIQ 在 ofiq\（均 gitignore）。
 

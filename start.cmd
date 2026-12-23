@@ -1,7 +1,7 @@
 @echo off
 rem scenic-face-gate one-click entry point (double-click friendly).
 rem Usage:
-rem   start.cmd                  bootstrap + build + run (PORT defaults to 8080)
+rem   start.cmd                  bootstrap + build + run (port from application.yml unless PORT is set)
 rem   start.cmd run [args]        same as default; args go to scripts\run.cmd
 rem   start.cmd test [args]       bootstrap + scripts\build.cmd test [args]
 rem   start.cmd build [args]      bootstrap + package (-q -DskipTests) [args]
@@ -11,7 +11,6 @@ setlocal EnableExtensions
 set "ALL_ARGS=%*"
 for %%I in ("%~dp0.") do set "ROOT=%%~fI"
 pushd "%ROOT%" || (echo [start] ERROR: cannot enter "%ROOT%" & exit /b 1)
-if not defined PORT set "PORT=8080"
 
 set "MODE=run"
 if "%~1"=="" goto :mode_done
@@ -81,7 +80,8 @@ if errorlevel 1 goto :fail_build
 if /i "%MODE%"=="build" goto :success
 
 echo [start] [3/%STEP_TOTAL%] run: Ctrl+C stops the server
-echo [start] URL: http://localhost:%PORT%
+if defined PORT echo [start] URL: http://localhost:%PORT%
+if not defined PORT echo [start] URL: http://localhost:<application.yml server.port> ^(set PORT to override^)
 call "%ROOT%\scripts\run.cmd" %EXTRA%
 if errorlevel 1 goto :fail_run
 goto :success
@@ -100,7 +100,7 @@ exit /b 0
 
 :usage
 echo Usage:
-echo   start.cmd                  bootstrap + build + run ^(PORT defaults to 8080^)
+echo   start.cmd                  bootstrap + build + run ^(port from application.yml unless PORT set^)
 echo   start.cmd run [args]       same as default; args go to scripts\run.cmd
 echo   start.cmd test [args]      bootstrap + scripts\build.cmd test [args]
 echo   start.cmd build [args]     bootstrap + package ^(-q -DskipTests^) [args]

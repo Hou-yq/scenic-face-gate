@@ -1,12 +1,11 @@
 @echo off
 rem Run the built jar with the project-local JDK.
 rem Usage: scripts\run.cmd [extra Spring Boot arguments]
-rem Env: PORT (default 8080), APP_* properties, SCENIC_JAVA_HOME (JDK override)
+rem Env: PORT (optional; otherwise application.yml server.port), APP_* properties, SCENIC_JAVA_HOME (JDK override)
 setlocal EnableExtensions
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 pushd "%ROOT%" || (echo [run] ERROR: cannot enter "%ROOT%" & exit /b 1)
 
-if not defined PORT set "PORT=8080"
 if defined SCENIC_JAVA_HOME (
   set "JDK=%SCENIC_JAVA_HOME%"
 ) else (
@@ -47,8 +46,15 @@ set "JAVACPP_CACHE=%ROOT%\.javacpp-cache"
 if not exist "%JAVACPP_CACHE%" mkdir "%JAVACPP_CACHE%"
 
 echo [run] java: %JAVA_EXE%
-echo [run] port: %PORT%   url: http://localhost:%PORT%
-"%JAVA_EXE%" -Djava.io.tmpdir="%TEMP%" -Dorg.bytedeco.javacpp.cachedir="%JAVACPP_CACHE%" -jar "%JAR%" --server.port=%PORT% %*
+if defined PORT (
+  set "PORT_ARG=--server.port=%PORT%"
+  echo [run] port override: %PORT%   url: http://localhost:%PORT%
+) else (
+  set "PORT_ARG="
+  echo [run] port: from application.yml server.port ^(set PORT to override^)
+)
+
+"%JAVA_EXE%" -Djava.io.tmpdir="%TEMP%" -Dorg.bytedeco.javacpp.cachedir="%JAVACPP_CACHE%" -jar "%JAR%" %PORT_ARG% %*
 set "RC=%ERRORLEVEL%"
 popd
 exit /b %RC%

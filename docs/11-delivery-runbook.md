@@ -13,7 +13,7 @@
 
 ## 1. 入口命令
 
-    start.cmd                  :: 默认：bootstrap -> build -> run (PORT 默认 8080)
+    start.cmd                  :: 默认：bootstrap -> build -> run (端口来自 application.yml server.port)
     start.cmd test             :: bootstrap -> 跑测试（默认跳过真实 OFIQ 集成，81 个测试）
     start.cmd build            :: bootstrap -> 打包，不启动
     start.cmd bootstrap        :: 只准备运行环境（JDK/模型/OFIQ）
@@ -23,7 +23,7 @@
 - start.cmd 可以在任何当前目录里被调用（内部会 pushd 到项目根）。
 - scripts\build.cmd test / scripts\build.cmd -q -DskipTests package 仍可用于开发。
 - scripts\run.cmd [args] 只启动（要求已经有 jar 和环境）。
-- 常用环境变量：PORT（默认 8080）、APP_STATE_FILE（默认 ./data/state.json）、APP_QUALITY_PROVIDER=heuristic（临时切回旧门禁）、OFIQ_INTEGRATION=true（运行真实 OFIQ 集成测试）、SCENIC_JAVA_HOME（用自定义 JDK 目录）。
+- 常用环境变量：PORT（只有显式设置时才覆盖 application.yml 的 server.port；不设即用 yml）、APP_STATE_FILE（默认 ./data/state.json）、APP_QUALITY_PROVIDER=heuristic（临时切回旧门禁）、OFIQ_INTEGRATION=true（运行真实 OFIQ 集成测试）、SCENIC_JAVA_HOME（用自定义 JDK 目录）。
 
 ## 2. 首次运行自动做的事（bootstrap）
 
@@ -64,6 +64,7 @@ scripts\bootstrap.ps1 是幂等的 PowerShell 5.1 脚本，只写项目目录内
 - 旧启发式 hard gate 阈值在 app.quality.enrollment.* / app.quality.capture.*，仍参与 passed。
 - 匹配/决策阈值在运行时 GateConfig 的 Thresholds.defaults() 初值，用 PUT /api/admin/config 修改并持久化（1:1/1:N 单独阈值）。
 - OFIQ 的 home、timeout-ms、policy-version 也在 app.quality.ofiq.*。
+- **端口单一来源：application.yml 的 server.port（当前 8080）。脚本不再设置默认 8080；只有显式设置 PORT 时 run.cmd 才追加 --server.port=%PORT% 覆盖。**
 - 管理界面的模式切换（1:1/1:N/AUTO）与审计属于既有功能，不受 bootstrap 影响。
 
 ## 5. 工程化与验证
