@@ -1,0 +1,1310 @@
+openapi: 3.1.0
+info:
+  title: 景区人脸闸机核验原型 API
+  version: 0.1.0
+  description: scenic-face-gate 原型 v0.1 的 HTTP 接口。唯一上位契约是 docs/00-scope-and-contract.md（含 2026-12-23 的 maxEntries 1..100 收紧）；叙述见 docs/03-api-spec.md，数据模型见 docs/04-data-model.md。这是本地演示原型：无鉴权，livenessChecked 恒 false，质量评估为启发式占位，阈值未用现场数据标定。所有时间用 ISO-8601 UTC Z。契约未明确、已由 Lead 于 2026-12-23 裁决采用的细节（03 附录 A 的 A-1..A-18：limit 1..500、包含 REVOKED、重复 DELETE 200、PUT thresholds 部分合并、maxEntries 1..100、multipart 单文件 10MB / 请求 12MB 等）在本文件按同样口径描述。
+servers:
+- url: http://localhost:8080
+  description: 默认本机地址；端口可由 --server.port 覆盖
+tags:
+- name: Health
+  description: 服务健康与版本
+- name: Enrollments
+  description: 游客上传建档、列表与撤销
+- name: Verifications
+  description: 闸机核验与核验记录
+- name: Admin
+  description: 模式/阈值配置与审计（无鉴权）
+paths:
+  /api/health:
+    get:
+      tags:
+      - Health
+      operationId: getHealth
+      summary: 健康检查
+      description: 返回服务标识、模型版本、是否做了活体检测（恒 false）和服务器当前时间。
+      responses:
+        '200':
+          description: 服务正常运行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              examples:
+                healthy:
+                  summary: 正常运行
+                  value:
+                    status: UP
+                    service: scenic-face-gate
+                    version: 0.1.0
+                    engine: opencv-yunet-sface
+                    modelVersion: yunet-2023mar+sface-2021dec
+                    livenessChecked: false
+                    time: '2026-12-23T00:55:00Z'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/enrollments:
+    post:
+      tags:
+      - Enrollments
+      operationId: createEnrollment
+      summary: 上传照片建档（质量门禁）
+      description: multipart/form-data。处理顺序：请求校验 -> ENROLLMENT 质量门禁 -> 票码 ACTIVE 冲突检查 -> 保存。质量不通过仍返回 HTTP 200，accepted=false，enrollmentId=null，不保存记录；缺 image/consent 等是 400；同票码已 ACTIVE 是 409。完整判定见 docs/03-api-spec.md §4.2 与附录 A。 multipart 大小上限：单文件 10 MB、整个请求 12 MB；超限按 VALIDATION_ERROR 400 拒绝，不进入质量门禁。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/EnrollmentForm'
+        description: multipart/form-data；单文件上限 10 MB、整个请求上限 12 MB（Lead 2026-12-23）。
+      responses:
+        '200':
+          description: 200：accepted=true 表示已建档保存；accepted=false 表示质量不通过、未保存记录（不是错误）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentResponse'
+              examples:
+                accepted:
+                  summary: 质量通过并建档
+                  value:
+                    accepted: true
+                    enrollmentId: enr_7c1f0a2b9d4e
+                    ticketCode: T-DEMO-001
+                    message: 照片质量符合要求，已建档
+                    quality:
+                      passed: true
+                      score: 82.4
+                      stage: ENROLLMENT
+                      policyVersion: quality-v1
+                      issues: []
+                      metrics:
+                        imageWidth: 1024
+                        imageHeight: 768
+                        faceCount: 1
+                        faceConfidence: 0.96
+                        faceWidthPx: 310
+                        faceWidthRatio: 0.303
+                        brightnessMean: 122.4
+                        contrastStd: 54.2
+                        sharpnessLaplacianVar: 238.9
+                    validFrom: '2026-12-23T01:30:00Z'
+                    validTo: '2026-12-24T01:30:00Z'
+                    maxEntries: 1
+                    entriesUsed: 0
+                    modelVersion: yunet-2023mar+sface-2021dec
+                    createdAt: '2026-12-23T01:30:00Z'
+                qualityRejected:
+                  summary: 质量不通过，不保存
+                  value:
+                    accepted: false
+                    enrollmentId: null
+                    ticketCode: T-DEMO-002
+                    message: 照片质量不符合要求，请补光后重拍
+                    quality:
+                      passed: false
+                      score: 41.2
+                      stage: ENROLLMENT
+                      policyVersion: quality-v1
+                      issues:
+                      - code: TOO_DARK
+                        message: 画面过暗，请补光后重拍
+                      metrics:
+                        imageWidth: 1024
+                        imageHeight: 768
+                        faceCount: 1
+                        faceConfidence: 0.91
+                        faceWidthPx: 300
+                        faceWidthRatio: 0.293
+                        brightnessMean: 38.6
+                        contrastStd: 47.5
+                        sharpnessLaplacianVar: 204.1
+                    validFrom: '2026-12-23T01:35:00Z'
+                    validTo: '2026-12-24T01:35:00Z'
+                    maxEntries: 1
+                    entriesUsed: 0
+                    modelVersion: yunet-2023mar+sface-2021dec
+                    createdAt: null
+        '400':
+          $ref: '#/components/responses/BadRequestEnrollment'
+        '409':
+          $ref: '#/components/responses/TicketAlreadyEnrolled'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags:
+      - Enrollments
+      operationId: listEnrollments
+      summary: 建档列表（不含 embedding）
+      description: 返回全部 Enrollment，包括 REVOKED；按 createdAt 降序，不分页（03 的 A-4）。不返回 embedding、consentVersion、quality 明细或 revokedAt。
+      responses:
+        '200':
+          description: 建档列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentList'
+              examples:
+                list:
+                  summary: 一条 ACTIVE 与一条 REVOKED
+                  value:
+                    items:
+                    - enrollmentId: enr_7c1f0a2b9d4e
+                      ticketCode: T-DEMO-001
+                      status: ACTIVE
+                      createdAt: '2026-12-23T01:30:00Z'
+                      validFrom: '2026-12-23T01:30:00Z'
+                      validTo: '2026-12-24T01:30:00Z'
+                      maxEntries: 1
+                      entriesUsed: 0
+                      qualityScore: 82.4
+                      modelVersion: yunet-2023mar+sface-2021dec
+                    - enrollmentId: enr_4d8e2f6a1c90
+                      ticketCode: T-GROUP-017
+                      status: REVOKED
+                      createdAt: '2026-12-23T00:20:00Z'
+                      validFrom: '2026-12-23T00:20:00Z'
+                      validTo: '2026-12-24T00:20:00Z'
+                      maxEntries: 3
+                      entriesUsed: 1
+                      qualityScore: 88.6
+                      modelVersion: yunet-2023mar+sface-2021dec
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/enrollments/{enrollmentId}:
+    delete:
+      tags:
+      - Enrollments
+      operationId: deleteEnrollment
+      summary: 撤销建档（软删除，置 REVOKED）
+      description: 找到记录即置为 REVOKED 并返回 200；记录保留、从有效票池消失。已是 REVOKED 再次 DELETE 也返回 200（03 的 A-6）。不存在返回 404 ENROLLMENT_NOT_FOUND。
+      parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+      responses:
+        '200':
+          description: 已撤销（含重复 DELETE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentDeleteResponse'
+              examples:
+                deleted:
+                  summary: 撤销成功
+                  value:
+                    deleted: true
+                    enrollmentId: enr_7c1f0a2b9d4e
+        '404':
+          $ref: '#/components/responses/EnrollmentNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/verifications:
+    post:
+      tags:
+      - Verifications
+      operationId: createVerification
+      summary: 闸机核验（质量 -> 模式解析 -> 比对 -> 记录）
+      description: multipart/form-data。质量门禁先于票码/模式判定：CAPTURE 质量不通过 -> 200 REJECT/QUALITY_REJECTED（仍落记录）。模式解析：ONE_TO_ONE 始终 1:1；ONE_TO_N 始终 1:N（ticketCode 仅回显）；AUTO 有非空 ticketCode 走 1:1 否则 1:N。所有业务结论（PASS / REJECT / MANUAL_REVIEW）都返回 200；只有 PASS 才 entriesUsed+1。每次核验都追加 VerificationRecord（含被拒绝的）。阈值按 effectiveMode 取快照。详见 docs/03-api-spec.md §4.5。 multipart 大小上限：单文件 10 MB、整个请求 12 MB；超限按 VALIDATION_ERROR 400 拒绝，不进入质量门禁。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VerificationForm'
+        description: multipart/form-data；单文件上限 10 MB、整个请求上限 12 MB（Lead 2026-12-23）。
+      responses:
+        '200':
+          description: 200：PASS / REJECT / MANUAL_REVIEW 均可能；包括质量不通过；响应体是完整 VerificationRecord。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerificationRecord'
+              examples:
+                passOneToOne:
+                  summary: 1:1 PASS / MATCH
+                  value:
+                    recordId: ver_5e2d9c0b7a41
+                    decision: PASS
+                    reasonCode: MATCH
+                    message: 比对通过，请通行
+                    configuredMode: ONE_TO_ONE
+                    effectiveMode: ONE_TO_ONE
+                    gateId: GATE-001
+                    ticketCode: T-DEMO-001
+                    candidateEnrollmentId: enr_7c1f0a2b9d4e
+                    score: 0.712
+                    secondScore: null
+                    acceptThreshold: 0.4
+                    reviewThreshold: 0.3
+                    marginThreshold: null
+                    quality:
+                      passed: true
+                      score: 78.1
+                      stage: CAPTURE
+                      policyVersion: quality-v1
+                      issues: []
+                      metrics:
+                        imageWidth: 1280
+                        imageHeight: 720
+                        faceCount: 1
+                        faceConfidence: 0.95
+                        faceWidthPx: 248
+                        faceWidthRatio: 0.194
+                        brightnessMean: 118.7
+                        contrastStd: 49.8
+                        sharpnessLaplacianVar: 201.3
+                    livenessChecked: false
+                    latencyMs: 320
+                    createdAt: '2026-12-23T02:05:11.482Z'
+                manualMarginTooSmall:
+                  summary: 1:N MANUAL_REVIEW / MARGIN_TOO_SMALL
+                  value:
+                    recordId: ver_2f6a8c1d4b93
+                    decision: MANUAL_REVIEW
+                    reasonCode: MARGIN_TOO_SMALL
+                    message: 命中票与次选票的相似度过于接近，请转人工复核
+                    configuredMode: ONE_TO_N
+                    effectiveMode: ONE_TO_N
+                    gateId: GATE-001
+                    ticketCode: null
+                    candidateEnrollmentId: enr_7c1f0a2b9d4e
+                    score: 0.842
+                    secondScore: 0.797
+                    acceptThreshold: 0.5
+                    reviewThreshold: 0.35
+                    marginThreshold: 0.08
+                    quality:
+                      passed: true
+                      score: 80.3
+                      stage: CAPTURE
+                      policyVersion: quality-v1
+                      issues: []
+                      metrics:
+                        imageWidth: 1280
+                        imageHeight: 720
+                        faceCount: 1
+                        faceConfidence: 0.94
+                        faceWidthPx: 240
+                        faceWidthRatio: 0.188
+                        brightnessMean: 120.2
+                        contrastStd: 51.6
+                        sharpnessLaplacianVar: 189.4
+                    livenessChecked: false
+                    latencyMs: 512
+                    createdAt: '2026-12-23T02:12:03.007Z'
+                qualityRejected:
+                  summary: 质量不通过 REJECT / QUALITY_REJECTED
+                  value:
+                    recordId: ver_9a1b7c3d5e60
+                    decision: REJECT
+                    reasonCode: QUALITY_REJECTED
+                    message: 抓拍照片质量不符合要求，请重新抓拍
+                    configuredMode: AUTO
+                    effectiveMode: ONE_TO_ONE
+                    gateId: GATE-001
+                    ticketCode: T-DEMO-002
+                    candidateEnrollmentId: null
+                    score: null
+                    secondScore: null
+                    acceptThreshold: 0.4
+                    reviewThreshold: 0.3
+                    marginThreshold: null
+                    quality:
+                      passed: false
+                      score: 36.8
+                      stage: CAPTURE
+                      policyVersion: quality-v1
+                      issues:
+                      - code: BLURRY
+                        message: 画面模糊，请保持稳定后重试
+                      metrics:
+                        imageWidth: 1280
+                        imageHeight: 720
+                        faceCount: 1
+                        faceConfidence: 0.9
+                        faceWidthPx: 210
+                        faceWidthRatio: 0.164
+                        brightnessMean: 103.1
+                        contrastStd: 42.3
+                        sharpnessLaplacianVar: 12.7
+                    livenessChecked: false
+                    latencyMs: 180
+                    createdAt: '2026-12-23T02:07:42.109Z'
+        '400':
+          $ref: '#/components/responses/BadRequestVerification'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags:
+      - Verifications
+      operationId: listVerifications
+      summary: 核验记录列表（最新在前）
+      description: 返回与 POST /api/verifications 的 200 响应同形的记录数组，最新在前；包含 PASS / REJECT / MANUAL_REVIEW 与质量拒绝记录。limit 缺省 50，合法 1..500 整数（03 的 A-5）。
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 核验记录列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerificationList'
+              examples:
+                list:
+                  summary: 包含一条 PASS 记录
+                  value:
+                    items:
+                    - recordId: ver_5e2d9c0b7a41
+                      decision: PASS
+                      reasonCode: MATCH
+                      message: 比对通过，请通行
+                      configuredMode: ONE_TO_ONE
+                      effectiveMode: ONE_TO_ONE
+                      gateId: GATE-001
+                      ticketCode: T-DEMO-001
+                      candidateEnrollmentId: enr_7c1f0a2b9d4e
+                      score: 0.712
+                      secondScore: null
+                      acceptThreshold: 0.4
+                      reviewThreshold: 0.3
+                      marginThreshold: null
+                      quality:
+                        passed: true
+                        score: 78.1
+                        stage: CAPTURE
+                        policyVersion: quality-v1
+                        issues: []
+                        metrics:
+                          imageWidth: 1280
+                          imageHeight: 720
+                          faceCount: 1
+                          faceConfidence: 0.95
+                          faceWidthPx: 248
+                          faceWidthRatio: 0.194
+                          brightnessMean: 118.7
+                          contrastStd: 49.8
+                          sharpnessLaplacianVar: 201.3
+                      livenessChecked: false
+                      latencyMs: 320
+                      createdAt: '2026-12-23T02:05:11.482Z'
+        '400':
+          $ref: '#/components/responses/BadRequestLimit'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/admin/config:
+    get:
+      tags:
+      - Admin
+      operationId: getAdminConfig
+      summary: 读取全局配置
+      description: 返回模式、五个阈值、修订号与更新时间/人。初始 version=1、updatedBy=system；无鉴权。
+      responses:
+        '200':
+          description: 全局配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateConfig'
+              examples:
+                initial:
+                  summary: 初始配置
+                  value:
+                    mode: ONE_TO_ONE
+                    thresholds:
+                      oneToOneAccept: 0.4
+                      oneToOneReview: 0.3
+                      oneToNAccept: 0.5
+                      oneToNReview: 0.35
+                      oneToNMargin: 0.08
+                    version: 1
+                    updatedAt: '2026-12-23T00:55:00Z'
+                    updatedBy: system
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags:
+      - Admin
+      operationId: updateAdminConfig
+      summary: 修改全局配置（模式与/或阈值）
+      description: application/json，body 为 ConfigUpdateRequest：只含 mode 和/或 thresholds，至少一个有内容。thresholds 内字段可选（部分更新、未给字段保持原值）；对合并后的完整阈值校验 0<=review<=accept<=1（两对）与 0<margin<=1。成功后 version 恰 +1、updatedAt=now、updatedBy=admin，并追加一条 CONFIG_UPDATED 审计（即使值未变）；失败不改配置、version、审计。详见 docs/03-api-spec.md §4.8 与 A-7。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigUpdateRequest'
+            examples:
+              modeOnly:
+                summary: 只改模式
+                value:
+                  mode: AUTO
+              partialThresholds:
+                summary: 模式 + 部分阈值
+                value:
+                  mode: AUTO
+                  thresholds:
+                    oneToNAccept: 0.52
+                    oneToNMargin: 0.1
+      responses:
+        '200':
+          description: 成功：返回完整的新配置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateConfig'
+              examples:
+                modeUpdated:
+                  summary: 模式切换后（version 2）
+                  value:
+                    mode: AUTO
+                    thresholds:
+                      oneToOneAccept: 0.4
+                      oneToOneReview: 0.3
+                      oneToNAccept: 0.5
+                      oneToNReview: 0.35
+                      oneToNMargin: 0.08
+                    version: 2
+                    updatedAt: '2026-12-23T01:10:31.275Z'
+                    updatedBy: admin
+                thresholdsUpdated:
+                  summary: 再部分更新阈值后（version 3）
+                  value:
+                    mode: AUTO
+                    thresholds:
+                      oneToOneAccept: 0.4
+                      oneToOneReview: 0.3
+                      oneToNAccept: 0.52
+                      oneToNReview: 0.35
+                      oneToNMargin: 0.1
+                    version: 3
+                    updatedAt: '2026-12-23T01:14:08.009Z'
+                    updatedBy: admin
+        '400':
+          $ref: '#/components/responses/BadRequestConfig'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/admin/audit:
+    get:
+      tags:
+      - Admin
+      operationId: listAdminAudit
+      summary: 配置修改审计列表（最新在前）
+      description: 只记录成功的 PUT /api/admin/config，action 固定 CONFIG_UPDATED。启动时初始配置不写审计；失败 PUT 不写审计。limit 缺省 50，合法 1..500 整数（03 的 A-5）。
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 配置审计列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogList'
+              examples:
+                list:
+                  summary: 模式切换的审计
+                  value:
+                    items:
+                    - id: aud_3b2c1d0e4f56
+                      at: '2026-12-23T01:10:31.275Z'
+                      action: CONFIG_UPDATED
+                      message: 模式由 ONE_TO_ONE 切换为 AUTO
+        '400':
+          $ref: '#/components/responses/BadRequestLimit'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  schemas:
+    Mode:
+      type: string
+      enum:
+      - ONE_TO_ONE
+      - ONE_TO_N
+      - AUTO
+      description: 配置模式。AUTO 仅用于 configuredMode；effectiveMode 不会是 AUTO。
+    EffectiveMode:
+      type: string
+      enum:
+      - ONE_TO_ONE
+      - ONE_TO_N
+      description: 解析后的实际比对模式：ONE_TO_ONE（1:1）或 ONE_TO_N（1:N）。
+    Decision:
+      type: string
+      enum:
+      - PASS
+      - REJECT
+      - MANUAL_REVIEW
+      description: 核验结论。只有 PASS 可以开闸；MANUAL_REVIEW 不开闸、转人工。
+    ReasonCode:
+      type: string
+      enum:
+      - MATCH
+      - REVIEW_BAND
+      - MARGIN_TOO_SMALL
+      - NO_MATCH
+      - QUALITY_REJECTED
+      - TICKET_REQUIRED
+      - TICKET_NOT_ENROLLED
+      - TICKET_NOT_YET_VALID
+      - TICKET_EXPIRED
+      - TICKET_EXHAUSTED
+      description: 机器判定原因。触发条件与 decision 对应见 03-api-spec.md §2.3。
+    QualityStage:
+      type: string
+      enum:
+      - ENROLLMENT
+      - CAPTURE
+      description: ENROLLMENT=建档质量策略；CAPTURE=抓拍质量策略。
+    QualityIssueCode:
+      type: string
+      enum:
+      - IMAGE_UNREADABLE
+      - IMAGE_TOO_SMALL
+      - NO_FACE
+      - MULTIPLE_FACES
+      - FACE_TOO_SMALL
+      - FACE_TOO_LARGE
+      - LOW_FACE_CONFIDENCE
+      - TOO_DARK
+      - TOO_BRIGHT
+      - LOW_CONTRAST
+      - BLURRY
+      description: 质量 issue code。阈值在 application.yml 的 app.quality.*，不在 API 中。IMAGE_UNREADABLE 按已裁决的 03 A-1 处理：两个端点都走 200 质量失败，quality.issues 含该 code。
+    EnrollmentStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - REVOKED
+      description: 只持久化 ACTIVE / REVOKED；过期、用尽是派生可用性，不是 status 枚举。
+    AuditAction:
+      type: string
+      enum:
+      - CONFIG_UPDATED
+      description: v0.1 只有配置更新审计。
+    ErrorCode:
+      type: string
+      enum:
+      - VALIDATION_ERROR
+      - CONSENT_REQUIRED
+      - TICKET_ALREADY_ENROLLED
+      - ENROLLMENT_NOT_FOUND
+      - IMAGE_REQUIRED
+      - INTERNAL_ERROR
+      description: 错误码与 HTTP 状态码对应见 03-api-spec.md §2.8。
+    Thresholds:
+      type: object
+      additionalProperties: false
+      description: 五个全局阈值。约束：0 <= oneToOneReview <= oneToOneAccept <= 1；0 <= oneToNReview <= oneToNAccept <= 1；0 < oneToNMargin <= 1。
+      required:
+      - oneToOneAccept
+      - oneToOneReview
+      - oneToNAccept
+      - oneToNReview
+      - oneToNMargin
+      properties:
+        oneToOneAccept:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0.4
+          description: 1:1 接受阈值；合并后必须 >= oneToOneReview。初始 0.40。
+        oneToOneReview:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0.3
+          description: 1:1 复核下限；合并后必须 <= oneToOneAccept。初始 0.30。
+        oneToNAccept:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0.5
+          description: 1:N 接受阈值；合并后必须 >= oneToNReview。初始 0.50。
+        oneToNReview:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0.35
+          description: 1:N 复核下限；合并后必须 <= oneToNAccept。初始 0.35。
+        oneToNMargin:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1
+          default: 0.08
+          description: 1:N margin 阈值，0 < oneToNMargin <= 1；初始 0.08。
+    ThresholdsUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: 阈值部分更新：至少给一个字段；未出现的字段保持原值。与旧值合并后必须满足完整约束（另见 03 的 A-7）。
+      properties:
+        oneToOneAccept:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 1:1 接受阈值；合并后必须 >= oneToOneReview。初始 0.40。
+        oneToOneReview:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 1:1 复核下限；合并后必须 <= oneToOneAccept。初始 0.30。
+        oneToNAccept:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 1:N 接受阈值；合并后必须 >= oneToNReview。初始 0.50。
+        oneToNReview:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 1:N 复核下限；合并后必须 <= oneToNAccept。初始 0.35。
+        oneToNMargin:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1
+          description: 1:N margin 阈值，0 < oneToNMargin <= 1；初始 0.08。
+    GateConfig:
+      type: object
+      additionalProperties: false
+      required:
+      - mode
+      - thresholds
+      - version
+      - updatedAt
+      - updatedBy
+      properties:
+        mode:
+          $ref: '#/components/schemas/Mode'
+        thresholds:
+          $ref: '#/components/schemas/Thresholds'
+        version:
+          type: integer
+          minimum: 1
+          description: 配置修订号，初始 1；每次成功 PUT /api/admin/config 恰 +1；重启不复位。
+        updatedAt:
+          type: string
+          format: date-time
+          description: 最后成功修改（或启动初始化）的时间，UTC Z。
+        updatedBy:
+          type: string
+          description: 初始 system；成功 PUT 后为 admin（无鉴权占位，见 03 的 A-7）。
+    ConfigUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: PUT /api/admin/config 的请求体：mode 和/或 thresholds 的部分更新。空对象、未知键、null 值按 VALIDATION_ERROR（03 的 A-7）。阈值约束按与旧值合并后的完整集合校验。
+      properties:
+        mode:
+          $ref: '#/components/schemas/Mode'
+        thresholds:
+          $ref: '#/components/schemas/ThresholdsUpdate'
+    QualityMetrics:
+      type: object
+      additionalProperties: false
+      required:
+      - imageWidth
+      - imageHeight
+      - faceCount
+      - faceConfidence
+      - faceWidthPx
+      - faceWidthRatio
+      - brightnessMean
+      - contrastStd
+      - sharpnessLaplacianVar
+      properties:
+        imageWidth:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          description: 图像宽（px）；无法评估时可 null。
+        imageHeight:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          description: 图像高（px）；无法评估时可 null。
+        faceCount:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          description: 检出人脸数；无脸通常为 0。
+        faceConfidence:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 1
+          description: 人脸检测置信度 0..1；无脸时可 null。
+        faceWidthPx:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          description: 人脸框宽（px）；无脸时可 null。
+        faceWidthRatio:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 1
+          description: faceWidthPx/imageWidth；无脸时可 null。
+        brightnessMean:
+          type:
+          - number
+          - 'null'
+          description: 平均亮度；无脸时也可能有整图统计值。
+        contrastStd:
+          type:
+          - number
+          - 'null'
+          description: 对比度（亮度标准差）。
+        sharpnessLaplacianVar:
+          type:
+          - number
+          - 'null'
+          description: 清晰度（Laplacian 方差）。
+    QualityIssue:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      properties:
+        code:
+          $ref: '#/components/schemas/QualityIssueCode'
+        message:
+          type: string
+          description: 中文重拍提示，例如 画面过暗，请补光后重拍。
+    Quality:
+      type: object
+      additionalProperties: false
+      required:
+      - passed
+      - score
+      - stage
+      - policyVersion
+      - issues
+      - metrics
+      properties:
+        passed:
+          type: boolean
+          description: 质量门禁是否通过；false 时 issues 非空。
+        score:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 100
+          description: 0..100 的启发式展示分，不是 OFIQ；无法评分时可 null。
+        stage:
+          $ref: '#/components/schemas/QualityStage'
+        policyVersion:
+          type: string
+          description: 质量策略版本，例如 quality-v1。
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/QualityIssue'
+          description: 质量不通过时命中一个或多个；通过时为空数组 []。
+        metrics:
+          $ref: '#/components/schemas/QualityMetrics'
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - status
+      - service
+      - version
+      - engine
+      - modelVersion
+      - livenessChecked
+      - time
+      properties:
+        status:
+          type: string
+          enum:
+          - UP
+        service:
+          type: string
+          description: 固定 scenic-face-gate。
+        version:
+          type: string
+          description: 固定 0.1.0。
+        engine:
+          type: string
+          description: 固定 opencv-yunet-sface。
+        modelVersion:
+          type: string
+          description: 固定 yunet-2023mar+sface-2021dec。
+        livenessChecked:
+          type: boolean
+          enum:
+          - false
+          description: 恒 false；本原型未做活体检测，不能用于真实放行。
+        time:
+          type: string
+          format: date-time
+          description: 服务器当前时间，UTC Z。
+    EnrollmentResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - accepted
+      - enrollmentId
+      - ticketCode
+      - message
+      - quality
+      - validFrom
+      - validTo
+      - maxEntries
+      - entriesUsed
+      - modelVersion
+      - createdAt
+      description: POST /api/enrollments 的 200 响应（成功与质量不通过共用形状）。质量不通过时的回显字段是 03 的 A-8 约定。
+      properties:
+        accepted:
+          type: boolean
+          description: 是否建档成功；质量不通过为 false。
+        enrollmentId:
+          type:
+          - string
+          - 'null'
+          description: 成功为 enr_...；质量不通过为 null。
+        ticketCode:
+          type: string
+          description: 归一化后的请求票码回显。
+        message:
+          type: string
+          description: 中文提示（机器判定请用 accepted 与 quality）。
+        quality:
+          $ref: '#/components/schemas/Quality'
+        validFrom:
+          type: string
+          format: date-time
+          description: 生效后的 validFrom（含缺省）。
+        validTo:
+          type: string
+          format: date-time
+          description: 生效后的 validTo（含缺省：建档时刻+24h）。
+        maxEntries:
+          type: integer
+          minimum: 1
+          description: 生效后的 maxEntries（含缺省；1..100）。
+          maximum: 100
+        entriesUsed:
+          type: integer
+          minimum: 0
+          description: 成功新建为 0；质量不通过按 A-8 回显 0。
+        modelVersion:
+          type: string
+          description: 固定 yunet-2023mar+sface-2021dec。
+        createdAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: 成功时为建档时刻；质量不通过为 null。
+    EnrollmentListItem:
+      type: object
+      additionalProperties: false
+      required:
+      - enrollmentId
+      - ticketCode
+      - status
+      - createdAt
+      - validFrom
+      - validTo
+      - maxEntries
+      - entriesUsed
+      - qualityScore
+      - modelVersion
+      properties:
+        enrollmentId:
+          type: string
+        ticketCode:
+          type: string
+        status:
+          $ref: '#/components/schemas/EnrollmentStatus'
+        createdAt:
+          type: string
+          format: date-time
+        validFrom:
+          type: string
+          format: date-time
+        validTo:
+          type: string
+          format: date-time
+        maxEntries:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: 可用总次数，1..100。
+        entriesUsed:
+          type: integer
+          minimum: 0
+        qualityScore:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: 建档 quality 快照的 score。
+        modelVersion:
+          type: string
+    EnrollmentList:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnrollmentListItem'
+    EnrollmentDeleteResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - deleted
+      - enrollmentId
+      properties:
+        deleted:
+          type: boolean
+          enum:
+          - true
+        enrollmentId:
+          type: string
+    VerificationRecord:
+      type: object
+      additionalProperties: false
+      required:
+      - recordId
+      - decision
+      - reasonCode
+      - message
+      - configuredMode
+      - effectiveMode
+      - gateId
+      - ticketCode
+      - candidateEnrollmentId
+      - score
+      - secondScore
+      - acceptThreshold
+      - reviewThreshold
+      - marginThreshold
+      - quality
+      - livenessChecked
+      - latencyMs
+      - createdAt
+      description: 一次核验的完整公开记录（POST /api/verifications 的 200 响应 = GET /api/verifications 的 items 元素）。含所有 REJECT / MANUAL_REVIEW / 质量拒绝记录；可变性：写入后不可变。
+      properties:
+        recordId:
+          type: string
+          description: ver_...，不透明主键。
+        decision:
+          $ref: '#/components/schemas/Decision'
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        message:
+          type: string
+          description: 中文操作员提示；客户端必须按 reasonCode 分支，不按文案。
+        configuredMode:
+          $ref: '#/components/schemas/Mode'
+        effectiveMode:
+          $ref: '#/components/schemas/EffectiveMode'
+        gateId:
+          type: string
+          description: 请求 gateId（trim 后）；缺省 GATE-001。
+        ticketCode:
+          type:
+          - string
+          - 'null'
+          description: 归一化后的请求票码回显；未带/空为 null；1:N 时也回显但不参与匹配。
+        candidateEnrollmentId:
+          type:
+          - string
+          - 'null'
+          description: 命中/候选 Enrollment ID；未比对或无候选时为 null。1:1 有效期/用尽拒绝也填入已找到的 ACTIVE enrollment ID（03 的 A-3）。
+        score:
+          type:
+          - number
+          - 'null'
+          minimum: -1
+          maximum: 1
+          description: 余弦相似度 score；1:1 为与 e 的分数，1:N 为 best.score；未计算时为 null。
+        secondScore:
+          type:
+          - number
+          - 'null'
+          minimum: -1
+          maximum: 1
+          description: 仅 1:N 且存在第二个不同候选时非 null；1:1 恒为 null。
+        acceptThreshold:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 本次判定 accept 阈值；1:1=oneToOneAccept，1:N=oneToNAccept。
+        reviewThreshold:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 本次判定 review 阈值；1:1=oneToOneReview，1:N=oneToNReview。
+        marginThreshold:
+          type:
+          - number
+          - 'null'
+          exclusiveMinimum: 0
+          maximum: 1
+          description: 1:N=oneToNMargin；1:1=null。
+        quality:
+          $ref: '#/components/schemas/Quality'
+        livenessChecked:
+          type: boolean
+          enum:
+          - false
+          description: 恒 false；当前不能用于真实放行。
+        latencyMs:
+          type: integer
+          minimum: 0
+          description: 服务端处理耗时（毫秒），信息性字段。
+        createdAt:
+          type: string
+          format: date-time
+          description: 记录创建时刻，UTC Z。
+    VerificationList:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VerificationRecord'
+    AuditLogItem:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - at
+      - action
+      - message
+      properties:
+        id:
+          type: string
+          description: aud_...。
+        at:
+          type: string
+          format: date-time
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        message:
+          type: string
+          description: 中文摘要，例如：模式由 ONE_TO_ONE 切换为 AUTO。
+    AuditLogList:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogItem'
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required:
+          - code
+          - message
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: 中文错误提示。
+    EnrollmentForm:
+      type: object
+      required:
+      - image
+      - ticketCode
+      - consent
+      properties:
+        image:
+          type: string
+          format: binary
+          description: 人脸照片文件 part。缺失 -> 400 IMAGE_REQUIRED。图片字节仅在内存处理，不落盘。
+        ticketCode:
+          type: string
+          minLength: 1
+          description: 票码文本，trim 后非空；同一时刻只能绑定一份 ACTIVE 建档。
+        consent:
+          type: string
+          description: 文本 true（trim 后不区分大小写）才通过；缺失/false/其它 -> 400 CONSENT_REQUIRED。
+        consentVersion:
+          type: string
+          default: v1
+          description: 可选文本；缺省或空白为 v1。
+        validFrom:
+          type: string
+          format: date-time
+          description: 可选 ISO-8601 时间点；缺省为建档时刻。
+        validTo:
+          type: string
+          format: date-time
+          description: 可选 ISO-8601 时间点；缺省为建档时刻+24h；必须严格大于 validFrom，否则 400 VALIDATION_ERROR。
+        maxEntries:
+          type: integer
+          minimum: 1
+          default: 1
+          description: 文本整数，范围 1..100；非法 -> 400 VALIDATION_ERROR。
+          maximum: 100
+    VerificationForm:
+      type: object
+      required:
+      - image
+      properties:
+        image:
+          type: string
+          format: binary
+          description: 闸机抓拍人脸照片 part；缺失 -> 400 IMAGE_REQUIRED；按 CAPTURE 策略评估。
+        ticketCode:
+          type: string
+          description: 可选文本；trim 后为空视为未提供。1:1 时必须非空；1:N 时仅回显；AUTO 时非空走 1:1。
+        gateId:
+          type: string
+          default: GATE-001
+          description: 可选文本；缺省/空白为 GATE-001；仅记录用途。
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: 返回条数。默认 50，合法 1..500 的整数；非法 -> 400 VALIDATION_ERROR（03 的 A-5）。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    EnrollmentId:
+      name: enrollmentId
+      in: path
+      required: true
+      description: 建档 ID（enr_...），不透明字符串。
+      schema:
+        type: string
+        minLength: 1
+  responses:
+    BadRequestEnrollment:
+      description: 400：请求校验失败。可能错误码：VALIDATION_ERROR（字段缺失/格式/范围非法，如 validTo <= validFrom、maxEntries 不在 1..100、超过 multipart 大小上限）、CONSENT_REQUIRED（consent 缺失或不是 true）、IMAGE_REQUIRED（缺 image part）。IMAGE_UNREADABLE 不走 400，按已裁决的 A-1 走 200 质量失败（accepted:false，issues 含 IMAGE_UNREADABLE）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            validationError:
+              summary: VALIDATION_ERROR 示例
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 请求参数不合法：validTo 必须晚于 validFrom
+            consentRequired:
+              summary: CONSENT_REQUIRED（契约示例文案）
+              value:
+                error:
+                  code: CONSENT_REQUIRED
+                  message: 必须同意告知后才能提交
+            imageRequired:
+              summary: IMAGE_REQUIRED 示例
+              value:
+                error:
+                  code: IMAGE_REQUIRED
+                  message: 请上传人脸照片（image）
+    BadRequestVerification:
+      description: 400：请求校验失败。可能错误码：IMAGE_REQUIRED（缺 image part）、VALIDATION_ERROR（multipart 无法解析、超过大小上限等）。IMAGE_UNREADABLE 不走 400，按已裁决的 A-1 走 200 质量失败（REJECT/QUALITY_REJECTED，quality.issues 含 IMAGE_UNREADABLE）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            validationError:
+              summary: VALIDATION_ERROR 示例
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 请求参数不合法：multipart 无法解析
+            imageRequired:
+              summary: IMAGE_REQUIRED 示例
+              value:
+                error:
+                  code: IMAGE_REQUIRED
+                  message: 请上传抓拍人脸照片（image）
+    BadRequestLimit:
+      description: 400：查询参数 limit 不是 1..500 的整数（03 的 A-5 约定）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            validationError:
+              summary: VALIDATION_ERROR 示例
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: limit 必须是 1..500 的整数
+    BadRequestConfig:
+      description: 400：配置请求校验失败，错误码 VALIDATION_ERROR。包括 mode 非枚举、阈值范围/关系不满足（合并后）、空请求体、null 或未知字段（03 的 A-7）。校验失败不改配置、version 与审计。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            validationError:
+              summary: VALIDATION_ERROR 示例
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 阈值不合法：必须满足 0 ≤ review ≤ accept ≤ 1，且 0 < margin ≤ 1
+    EnrollmentNotFound:
+      description: 404：DELETE 的 enrollmentId 不存在。错误码 ENROLLMENT_NOT_FOUND。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            notFound:
+              summary: ENROLLMENT_NOT_FOUND 示例
+              value:
+                error:
+                  code: ENROLLMENT_NOT_FOUND
+                  message: 未找到该建档记录
+    TicketAlreadyEnrolled:
+      description: 409：质量通过后，ticketCode 已存在 ACTIVE enrollment。错误码 TICKET_ALREADY_ENROLLED；不保存新记录。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            conflict:
+              summary: TICKET_ALREADY_ENROLLED 示例
+              value:
+                error:
+                  code: TICKET_ALREADY_ENROLLED
+                  message: 该票码已有生效中的建档，如需重新建档请先撤销原建档
+    InternalError:
+      description: 500：未预期异常或持久化失败，错误码 INTERNAL_ERROR。不得返回异常栈、类名或内部路径。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            internalError:
+              summary: INTERNAL_ERROR 示例
+              value:
+                error:
+                  code: INTERNAL_ERROR
+                  message: 服务内部错误，请稍后重试

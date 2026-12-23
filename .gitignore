@@ -1,0 +1,13 @@
+# build output
+target/
+.m2repo/
+# downloaded models (large; fetch with node scripts/fetch-models.mjs)
+models/
+# local run state
+data/
+*.log
+.idea/
+*.iml
+.vscode/
+.javacpp-cache/
+.tmp/

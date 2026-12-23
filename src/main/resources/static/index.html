@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#0b4a40">
+  <meta name="description" content="景区刷脸通行原型演示控制台：上传照质量门禁、游客建档、闸机 1:1 / 1:N / AUTO 核验与后台模式配置。">
+  <title>景区刷脸通行 · 原型 v0.1</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <div class="masthead-shell">
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none" focusable="false">
+            <path d="M7 14v-3.5A3.5 3.5 0 0 1 10.5 7H14M26 7h3.5A3.5 3.5 0 0 1 33 10.5V14M33 26v3.5a3.5 3.5 0 0 1-3.5 3.5H26M14 33h-3.5A3.5 3.5 0 0 1 7 29.5V26" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="20" cy="17.3" r="4.7" stroke="currentColor" stroke-width="2"/>
+            <path d="M12.5 28.6c1.6-3.2 4.1-4.8 7.5-4.8s5.9 1.6 7.5 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <div class="brand-copy">
+          <p class="brand-eyebrow">SCENIC FACE GATE <span aria-hidden="true">/</span> LOCAL PROTOTYPE</p>
+          <h1>景区刷脸通行 <span class="h1-sep" aria-hidden="true">·</span> <span class="h1-version">原型 v0.1</span></h1>
+        </div>
+      </div>
+      <div class="masthead-side">
+        <span class="offline-tag"><span class="offline-dot" aria-hidden="true"></span>本地运行 · 无外部依赖</span>
+        <button class="health-chip is-loading" id="healthChip" type="button" aria-live="polite" title="点击刷新服务状态">
+          <span class="health-dot" aria-hidden="true"></span>
+          <span id="healthText">正在连接服务…</span>
+        </button>
+      </div>
+    </header>
+  </div>
+
+  <div class="shell">
+    <div class="service-alert" id="serviceAlert" role="alert" hidden>
+      <span class="service-alert-mark" aria-hidden="true">!</span>
+      <p class="service-alert-copy"><strong>无法连接后端服务</strong><span id="serviceAlertMessage"></span></p>
+      <button class="btn btn-secondary btn-compact" type="button" data-action="retry-health" data-idle-label="重试" data-busy-label="重试中…"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-label">重试</span></button>
+    </div>
+  </div>
+
+  <main class="shell" id="main" tabindex="-1">
+    <noscript>
+      <div class="noscript">此演示控制台需要启用 JavaScript 才能加载配置、提交照片并显示质量报告。</div>
+    </noscript>
+
+    <section class="demo-banner" role="note" aria-labelledby="demoBannerTitle">
+      <span class="demo-banner-icon" aria-hidden="true">!</span>
+      <div class="demo-banner-copy">
+        <p class="demo-banner-title" id="demoBannerTitle">演示原型：活体检测未接入；阈值为初始值未标定；不可用于真实放行</p>
+        <p class="demo-banner-detail">质量评分是启发式指标，不是 OFIQ / ISO 29794-5 合规评价。请仅在本机演示，不要接入真实门禁。</p>
+      </div>
+      <span class="demo-banner-tag">仅演示</span>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="演示控制台功能">
+      <button class="tab" type="button" role="tab" id="tab-enroll" aria-controls="panel-enroll" aria-selected="true" tabindex="0" data-tab="enroll">
+        <span class="tab-num" aria-hidden="true">01</span>
+        <span class="tab-text"><strong>游客建档</strong><small>上传 · 质量 · 建档</small></span>
+        <span class="tab-arrow" aria-hidden="true">→</span>
+      </button>
+      <button class="tab" type="button" role="tab" id="tab-verify" aria-controls="panel-verify" aria-selected="false" tabindex="-1" data-tab="verify">
+        <span class="tab-num" aria-hidden="true">02</span>
+        <span class="tab-text"><strong>闸机核验</strong><small>抓拍 · 比对 · 决策</small></span>
+        <span class="tab-arrow" aria-hidden="true">→</span>
+      </button>
+      <button class="tab" type="button" role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" tabindex="-1" data-tab="admin">
+        <span class="tab-num" aria-hidden="true">03</span>
+        <span class="tab-text"><strong>后台设置</strong><small>模式 · 建档 · 审计</small></span>
+        <span class="tab-arrow" aria-hidden="true">→</span>
+      </button>
+    </nav>
+
+    <section class="flow-card" aria-label="演示主线流程">
+      <div class="flow-lead">
+        <span class="section-kicker">DEMO FLOW</span>
+        <strong>一条主线，四步走完</strong>
+      </div>
+      <ol class="flow-steps">
+        <li class="flow-step"><span class="flow-num" aria-hidden="true">1</span><div><strong>上传照片</strong><small>填写票码并选择照片</small></div></li>
+        <li class="flow-step"><span class="flow-num" aria-hidden="true">2</span><div><strong>质量门禁</strong><small>服务端启发式质量报告</small></div></li>
+        <li class="flow-step"><span class="flow-num" aria-hidden="true">3</span><div><strong>建档 / 比对</strong><small>通过后提取特征模板</small></div></li>
+        <li class="flow-step"><span class="flow-num" aria-hidden="true">4</span><div><strong>闸机决策</strong><small>1:1 / 1:N / AUTO 分流</small></div></li>
+      </ol>
+    </section>
+
+    <!-- ============================== 游客建档 ============================== -->
+    <section class="panel" id="panel-enroll" role="tabpanel" aria-labelledby="tab-enroll" data-panel="enroll" tabindex="0">
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">ENROLLMENT / 建档</p>
+          <h2>先过质量门禁，再建立人脸模板</h2>
+          <p class="panel-desc">填写票码、同意告知并上传一张正面人脸照。质量不通过的照片不会建档，也不需要重填票码。</p>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <form class="card form-card" id="enrollForm" novalidate>
+          <div class="card-heading">
+            <span class="card-step" aria-hidden="true">01</span>
+            <div><h3>建档信息</h3><p>带 <span class="req" aria-hidden="true">*</span> 的项目为必填</p></div>
+          </div>
+
+          <fieldset class="form-fields" id="enrollFields">
+            <legend class="sr-only">游客建档信息</legend>
+
+            <div class="field">
+              <label for="enrollTicket">票码 <span class="req" aria-hidden="true">*</span></label>
+              <div class="input-row">
+                <input id="enrollTicket" name="ticketCode" type="text" required autocomplete="off" spellcheck="false" maxlength="120" placeholder="例如 T-20261223-7K9Q" aria-describedby="enrollTicketHint">
+                <button class="btn btn-secondary" id="generateTicketBtn" type="button">生成票码</button>
+              </div>
+              <p class="field-hint" id="enrollTicketHint">同一时刻一个票码只能绑定一份 ACTIVE 建档。生成格式：T-YYYYMMDD-XXXX。</p>
+            </div>
+
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" id="enrollPhotoLabel">人脸照片 <span class="req" aria-hidden="true">*</span></span>
+                <span class="field-aux">JPG / PNG / WebP</span>
+              </div>
+              <div class="dropzone" id="enrollDropzone" role="group" aria-labelledby="enrollPhotoLabel">
+                <input class="sr-only" id="enrollFile" name="image" type="file" accept="image/*" required aria-labelledby="enrollPhotoLabel">
+                <div class="dropzone-empty" data-dropzone-empty>
+                  <span class="dropzone-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </span>
+                  <div class="dropzone-copy">
+                    <strong>拖拽照片到此处，或点击选择</strong>
+                    <span>建议使用单人、正面、光线均匀、五官清晰的照片。</span>
+                  </div>
+                  <button class="btn btn-secondary btn-compact" type="button" data-file-pick="enroll">选择照片</button>
+                </div>
+                <div class="dropzone-preview" data-dropzone-preview hidden>
+                  <div class="preview-media"><img id="enrollPreview" alt="待建档照片预览"></div>
+                  <div class="preview-meta">
+                    <span class="preview-badge">已选择</span>
+                    <span class="preview-name" id="enrollFileName"></span>
+                    <span class="preview-size" id="enrollFileSize"></span>
+                  </div>
+                  <div class="preview-actions">
+                    <button class="btn btn-secondary btn-compact" type="button" data-file-pick="enroll">更换照片</button>
+                    <button class="btn btn-ghost btn-compact" type="button" data-file-clear="enroll">移除</button>
+                  </div>
+                </div>
+              </div>
+              <p class="field-hint">原型不会保存原图，仅保存特征模板与质量快照。请勿上传非本人照片。</p>
+            </div>
+
+            <label class="consent-box" id="enrollConsentBox" for="enrollConsent">
+              <input id="enrollConsent" name="consent" type="checkbox" value="true" required>
+              <span class="consent-copy">
+                <strong>我已阅读并同意人脸信息告知</strong>
+                <span>人脸信息仅用于本次入园核验；原型不会保存原图，仅保存特征模板与质量快照。必须勾选后才能提交。</span>
+              </span>
+            </label>
+
+            <details class="advanced" id="enrollAdvanced">
+              <summary>
+                <span>有效期与可通行次数（可选）</span>
+                <span class="summary-right"><span class="summary-hint">留空使用默认值</span><span class="summary-chevron" aria-hidden="true">⌄</span></span>
+              </summary>
+              <div class="advanced-body">
+                <div class="field">
+                  <label for="enrollValidFrom">生效时间</label>
+                  <input id="enrollValidFrom" name="validFrom" type="datetime-local">
+                </div>
+                <div class="field">
+                  <label for="enrollValidTo">失效时间</label>
+                  <input id="enrollValidTo" name="validTo" type="datetime-local">
+                </div>
+                <div class="field">
+                  <label for="enrollMaxEntries">可通行次数上限</label>
+                  <input id="enrollMaxEntries" name="maxEntries" type="number" min="1" step="1" inputmode="numeric" placeholder="1">
+                </div>
+                <p class="field-hint advanced-note">留空时：立即生效、24 小时有效、1 次通行。日期时间按本机时区解释，提交时转为 UTC ISO-8601。</p>
+              </div>
+            </details>
+          </fieldset>
+
+          <div class="inline-alert" id="enrollFormAlert" role="alert" hidden>
+            <span class="inline-alert-icon" aria-hidden="true">!</span>
+            <span class="inline-alert-text" id="enrollFormAlertText"></span>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn-primary btn-lg" id="enrollSubmit" type="submit"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-label" data-idle="提交建档" data-busy="正在评估并建档…">提交建档</span><span class="btn-arrow" aria-hidden="true">→</span></button>
+            <p class="form-note">提交后先过质量门禁；通过才会保存人脸模板。</p>
+          </div>
+        </form>
+
+        <section class="card result-card" id="enrollResultCard" aria-labelledby="enrollResultTitle">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M8 3h6l5 5v13H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 3v5h5M9 14l2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <div><h3 id="enrollResultTitle">建档回执与质量报告</h3><p>质量报告、accepted 与 enrollmentId 由服务端返回</p></div>
+            <span class="card-tag">ENROLLMENT</span>
+          </div>
+          <div class="result-body" id="enrollResult" aria-live="polite">
+            <div class="empty-state">
+              <span class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="11" r="2.7" stroke="currentColor" stroke-width="1.8"/><path d="M7.5 18c.8-2 2.3-3 4.5-3s3.7 1 4.5 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </span>
+              <strong class="empty-title">等待提交建档</strong>
+              <p>填写左侧信息并上传一张人脸照片，质量报告会显示在这里。</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ============================== 闸机核验 ============================== -->
+    <section class="panel" id="panel-verify" role="tabpanel" aria-labelledby="tab-verify" data-panel="verify" tabindex="0" hidden>
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">VERIFICATION / 核验</p>
+          <h2>上传抓拍照片，按当前模式给出通行决定</h2>
+          <p class="panel-desc">只有 PASS 才开闸；MANUAL_REVIEW 不开闸、转人工复核。每次核验（包括拒绝）都会落一条记录。</p>
+        </div>
+      </div>
+
+      <section class="mode-snapshot" id="verifyModeSnapshot" aria-label="后台当前核验模式">
+        <div class="state-inline"><span class="spinner spinner-sm" aria-hidden="true"></span><span>正在读取后台当前模式…</span></div>
+      </section>
+
+      <div class="workspace-grid">
+        <form class="card form-card" id="verifyForm" novalidate>
+          <div class="card-heading">
+            <span class="card-step" aria-hidden="true">02</span>
+            <div><h3>闸机抓拍输入</h3><p>选择照片并按当前模式填写票码</p></div>
+          </div>
+
+          <fieldset class="form-fields" id="verifyFields">
+            <legend class="sr-only">闸机核验信息</legend>
+
+            <div class="field">
+              <label for="verifyGateId">闸机编号 <span class="optional">默认 GATE-001</span></label>
+              <input id="verifyGateId" name="gateId" type="text" value="GATE-001" autocomplete="off" spellcheck="false" maxlength="64" placeholder="GATE-001" aria-describedby="verifyGateHint">
+              <p class="field-hint" id="verifyGateHint">仅用于记录，不校验真实设备；留空时按 GATE-001 发送。</p>
+            </div>
+
+            <div class="field">
+              <div class="field-label-row">
+                <label for="verifyTicketCode">票码 <span class="optional">可选</span></label>
+                <span class="field-aux">留空会自动走 1:N</span>
+              </div>
+              <input id="verifyTicketCode" name="ticketCode" type="text" autocomplete="off" spellcheck="false" maxlength="120" placeholder="例如 T-20261223-7K9Q" aria-describedby="verifyTicketHint routePreview">
+              <p class="field-hint" id="verifyTicketHint">规则：1:1 或 AUTO 有票码时走 1:1；1:N 或 AUTO 无票码时走 1:N。</p>
+              <div class="route-preview" id="routePreview" aria-live="polite">读取后台模式后，将在这里显示本次预计走向。</div>
+            </div>
+
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" id="verifyPhotoLabel">抓拍照片 <span class="req" aria-hidden="true">*</span></span>
+                <span class="field-aux">JPG / PNG / WebP</span>
+              </div>
+              <div class="dropzone" id="verifyDropzone" role="group" aria-labelledby="verifyPhotoLabel">
+                <input class="sr-only" id="verifyFile" name="image" type="file" accept="image/*" required aria-labelledby="verifyPhotoLabel">
+                <div class="dropzone-empty" data-dropzone-empty>
+                  <span class="dropzone-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M4 8.5h3l1.3-2h7.4l1.3 2h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13.3" r="3.1" stroke="currentColor" stroke-width="1.8"/></svg>
+                  </span>
+                  <div class="dropzone-copy">
+                    <strong>拖拽抓拍照片到此处，或点击选择</strong>
+                    <span>会使用更宽松的抓拍（CAPTURE）质量策略。</span>
+                  </div>
+                  <button class="btn btn-secondary btn-compact" type="button" data-file-pick="verify">选择照片</button>
+                </div>
+                <div class="dropzone-preview" data-dropzone-preview hidden>
+                  <div class="preview-media"><img id="verifyPreview" alt="待核验抓拍照片预览"></div>
+                  <div class="preview-meta">
+                    <span class="preview-badge">已选择</span>
+                    <span class="preview-name" id="verifyFileName"></span>
+                    <span class="preview-size" id="verifyFileSize"></span>
+                  </div>
+                  <div class="preview-actions">
+                    <button class="btn btn-secondary btn-compact" type="button" data-file-pick="verify">更换照片</button>
+                    <button class="btn btn-ghost btn-compact" type="button" data-file-clear="verify">移除</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <div class="inline-alert" id="verifyFormAlert" role="alert" hidden>
+            <span class="inline-alert-icon" aria-hidden="true">!</span>
+            <span class="inline-alert-text" id="verifyFormAlertText"></span>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn-primary btn-lg" id="verifySubmit" type="submit"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-label" data-idle="开始核验" data-busy="正在核验…">开始核验</span><span class="btn-arrow" aria-hidden="true">→</span></button>
+            <p class="form-note">结果仅作原型演示，不能作为真实放行依据。</p>
+          </div>
+        </form>
+
+        <section class="card result-card verify-result-card" id="verifyResultCard" aria-labelledby="verifyResultTitle">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M12 3 4.5 6v5.6c0 4.2 2.9 7.6 7.5 9.4 4.6-1.8 7.5-5.2 7.5-9.4V6L12 3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.7 12.2 2.2 2.2 4.4-4.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <div><h3 id="verifyResultTitle">闸机核验结果</h3><p>PASS / REJECT / MANUAL_REVIEW 决定与质量详情</p></div>
+            <span class="card-tag">DECISION</span>
+          </div>
+          <div class="result-body" id="verifyResult" aria-live="polite">
+            <div class="empty-state">
+              <span class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" focusable="false"><rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M8 10h8M8 14h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="17.5" cy="3.5" r="2.5" fill="var(--brand-500)" stroke="var(--surface)" stroke-width="1.5"/></svg>
+              </span>
+              <strong class="empty-title">等待一次核验</strong>
+              <p>选择抓拍照片并提交后，通行决定、分数与阈值会显示在这里。</p>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="card records-card" aria-labelledby="recordsTitle">
+        <div class="card-heading-row">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M19 16v4m-2-2h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </span>
+            <div><h3 id="recordsTitle">最近核验记录</h3><p>最新 10 条 · 时间按本地时区显示</p></div>
+          </div>
+          <div class="card-tools">
+            <span class="updated-at" id="verificationsUpdated"></span>
+            <button class="btn btn-ghost btn-compact" type="button" data-action="refresh-verifications" data-idle-label="刷新" data-busy-label="刷新中…" title="重新读取最近 10 条核验记录"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-icon" aria-hidden="true">↻</span><span class="btn-label">刷新</span></button>
+          </div>
+        </div>
+        <div class="table-region" id="verificationsState" aria-live="polite">
+          <div class="state-block state-block-compact"><span class="spinner" aria-hidden="true"></span><span>正在读取最近核验记录…</span></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ============================== 后台设置 ============================== -->
+    <section class="panel" id="panel-admin" role="tabpanel" aria-labelledby="tab-admin" data-panel="admin" tabindex="0" hidden>
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">ADMIN / 后台设置</p>
+          <h2>切换核验模式，查看阈值、建档与审计</h2>
+          <p class="panel-desc">保存模式会令配置版本 +1 并写入一条审计记录。原型无登录鉴权，仅在本机演示使用。</p>
+        </div>
+      </div>
+
+      <div class="admin-top-grid">
+        <section class="card" aria-labelledby="configCardTitle">
+          <div class="card-heading-row">
+            <div class="card-heading">
+              <span class="card-step" aria-hidden="true">03</span>
+              <div><h3 id="configCardTitle">核验模式</h3><p>全局生效 · 三选一 · 版本化保存</p></div>
+            </div>
+            <div class="card-tools">
+              <button class="btn btn-ghost btn-compact" type="button" data-action="refresh-config" data-idle-label="重新读取" data-busy-label="读取中…" title="重新读取后台配置"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-icon" aria-hidden="true">↻</span><span class="btn-label">重新读取</span></button>
+            </div>
+          </div>
+          <div id="adminConfigArea" aria-live="polite">
+            <div class="state-block state-block-compact"><span class="spinner" aria-hidden="true"></span><span>正在读取配置…</span></div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="thresholdCardTitle">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15" cy="7" r="2" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="17" r="2" stroke="currentColor" stroke-width="1.8"/></svg>
+            </span>
+            <div><h3 id="thresholdCardTitle">判定阈值</h3><p>只读 · 初始占位值，未用现场数据标定</p></div>
+          </div>
+          <div id="adminThresholdArea">
+            <div class="state-block state-block-compact"><span class="spinner" aria-hidden="true"></span><span>正在读取阈值…</span></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="admin-lists-grid">
+        <section class="card" aria-labelledby="enrollmentsTitle">
+          <div class="card-heading-row">
+            <div class="card-heading">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" focusable="false"><circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.8"/><path d="M3 20a6 6 0 0 1 12 0M16 8h5M18.5 5.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </span>
+              <div><h3 id="enrollmentsTitle">建档列表</h3><p>全部建档（包括已撤销）· 撤销后立即退出有效票池</p></div>
+            </div>
+            <div class="card-tools">
+              <span class="count-badge" id="enrollmentsCount"></span>
+              <button class="btn btn-ghost btn-compact" type="button" data-action="refresh-enrollments" data-idle-label="刷新" data-busy-label="刷新中…" title="重新读取建档列表"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-icon" aria-hidden="true">↻</span><span class="btn-label">刷新</span></button>
+            </div>
+          </div>
+          <div class="table-region" id="enrollmentsState" aria-live="polite">
+            <div class="state-block state-block-compact"><span class="spinner" aria-hidden="true"></span><span>正在读取建档列表…</span></div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="auditTitle">
+          <div class="card-heading-row">
+            <div class="card-heading">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" focusable="false"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <div><h3 id="auditTitle">配置审计</h3><p>最近 20 条 · 仅记录成功的配置变更</p></div>
+            </div>
+            <div class="card-tools">
+              <span class="count-badge" id="auditCount"></span>
+              <button class="btn btn-ghost btn-compact" type="button" data-action="refresh-audit" data-idle-label="刷新" data-busy-label="刷新中…" title="重新读取配置审计"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-icon" aria-hidden="true">↻</span><span class="btn-label">刷新</span></button>
+            </div>
+          </div>
+          <div id="auditState" aria-live="polite">
+            <div class="state-block state-block-compact"><span class="spinner" aria-hidden="true"></span><span>正在读取审计记录…</span></div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="page-footer">
+    <div class="shell footer-inner">
+      <p><strong>景区刷脸通行 · 原型 v0.1</strong><span>本机演示 · 无鉴权 · 单实例 JSON 存储</span></p>
+      <p>活体检测未接入 · 阈值未标定 · 质量评分为启发式参考</p>
+    </div>
+  </footer>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
+
+  <dialog class="confirm-dialog" id="revokeDialog" aria-labelledby="revokeDialogTitle" aria-describedby="revokeDialogDesc">
+    <div class="dialog-card">
+      <span class="dialog-mark" aria-hidden="true">!</span>
+      <h2 id="revokeDialogTitle">撤销这份建档？</h2>
+      <p id="revokeDialogDesc">撤销后，票码 <code id="revokeDialogTicket"></code> 将不再参与闸机比对；该操作不可恢复，之后可以重新建档。</p>
+      <div class="dialog-actions">
+        <button class="btn btn-secondary" id="revokeCancelBtn" type="button">保留建档</button>
+        <button class="btn btn-danger" id="revokeConfirmBtn" type="button" data-idle-label="确认撤销" data-busy-label="正在撤销…"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-label">确认撤销</span></button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

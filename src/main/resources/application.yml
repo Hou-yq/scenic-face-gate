@@ -1,0 +1,76 @@
+server:
+  port: 8080
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+
+spring:
+  application:
+    name: scenic-face-gate
+  servlet:
+    multipart:
+      enabled: true
+      # Contract: single upload <= 10MB, whole request <= 12MB.
+      max-file-size: 10MB
+      max-request-size: 12MB
+      # Keep uploads fully in memory so original photos are never written to a temp file.
+      file-size-threshold: 12MB
+  jackson:
+    default-property-inclusion: always
+    serialization:
+      write-dates-as-timestamps: false
+
+app:
+  # Relative paths resolve against the process working directory. Override with
+  # --app.models-dir=... / --app.state-file=... or APP_MODELS_DIR / APP_STATE_FILE.
+  models-dir: ./models
+  state-file: ./data/state.json
+  quality:
+    policy-version: quality-v1
+    # Heuristic quality gate (not OFIQ / ISO 29794-5). ENROLLMENT is stricter than CAPTURE.
+    # Every threshold below can be overridden by the environment, e.g.
+    #   APP_QUALITY_ENROLLMENT_BRIGHTNESS_MIN=50
+    #   APP_QUALITY_CAPTURE_MIN_SHARPNESS_LAPLACIAN_VAR=12
+    #
+    # Score formula (quality-v1): start at 100, subtract the fixed penalty of each
+    # triggered issue, clamp to [0,100]; no issues => 100. Penalties: NO_FACE 60,
+    # MULTIPLE_FACES 25, IMAGE_TOO_SMALL 20, FACE_TOO_SMALL 20, FACE_TOO_LARGE 20,
+    # LOW_FACE_CONFIDENCE 15, TOO_DARK 20, TOO_BRIGHT 20, LOW_CONTRAST 15, BLURRY 20.
+    # IMAGE_UNREADABLE has no metrics so its score is null.
+    #
+    # Boundary semantics: an issue is raised only when the metric is strictly worse
+    # than its bound (metric < min, or metric > max). faceWidthPx and faceWidthRatio
+    # are OR-ed; maxFaceCount and maxFaceWidthPx are additional limits needed for the
+    # contract's MULTIPLE_FACES / FACE_TOO_LARGE issue codes.
+    enrollment:
+      min-image-width: 480
+      min-image-height: 480
+      max-face-count: 1
+      min-face-width-px: 120
+      min-face-width-ratio: 0.12
+      max-face-width-px: 4096
+      max-face-width-ratio: 0.85
+      min-face-confidence: 0.85
+      brightness-min: 45
+      brightness-max: 215
+      min-contrast-std: 18
+      min-sharpness-laplacian-var: 20
+    capture:
+      min-image-width: 320
+      min-image-height: 320
+      max-face-count: 1
+      min-face-width-px: 60
+      min-face-width-ratio: 0.08
+      max-face-width-px: 4096
+      max-face-width-ratio: 0.90
+      min-face-confidence: 0.75
+      brightness-min: 35
+      brightness-max: 225
+      min-contrast-std: 12
+      min-sharpness-laplacian-var: 10
+
+logging:
+  level:
+    root: INFO
+    com.scenicface.gate: INFO
