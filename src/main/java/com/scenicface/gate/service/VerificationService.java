@@ -91,7 +91,7 @@ public class VerificationService {
         }
         QualityReport quality = analysis == null
                 ? qualityService.assessUnreadable(QualityStage.CAPTURE)
-                : qualityService.assess(analysis, QualityStage.CAPTURE);
+                : qualityService.assess(imageBytes, analysis, QualityStage.CAPTURE);
 
         Decision decision;
         ReasonCode reasonCode;

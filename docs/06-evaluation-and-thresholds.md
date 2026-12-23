@@ -3,13 +3,15 @@
 > 项目：景区人脸闸机核验原型 v0.1 ｜ 状态：评测方案初稿，2026-12-23 ｜ 依赖：[00 范围与实现契约](00-scope-and-contract.md)
 >
 > 适用：**暂时没有景区现场数据**的团队。本文回答“拿到数据后怎么测、怎么选阈值、怎么证明它值得上线”。本文不修改 00 的接口与决策规则；冲突时以 00 为准。隐私与合规边界见 [05 隐私合规设计说明](05-privacy-compliance.md)。
+>
+> **2026-12-23 OFIQ 更新**：默认质量 provider=`ofiq`（旧启发式 hard gate + OFIQ 1.0.3，详见 [10](10-ofiq-integration.md)）。`quality.score` 默认是 `UnifiedQualityScore.scalar`（0..100，不是概率）；仅 heuristic provider 下才是启发式展示分。下文 `quality-v1`/启发式相关阈值说明适用于 2026-12-23 前或 heuristic provider；**OFIQ 的 UQS/IED/SFP 初始阈值同样未标定**。评测方法不变，标定数据与 CI 需同时覆盖 OFIQ 输出。
 
 ## 0. 一页摘要
 
 - **质量门禁、1:1、1:N 是三件独立的事。** 质量门禁回答“这张图能不能拿去比对”；1:1 回答“与这张票的模板像不像”；1:N 回答“在有效票池里最像谁、是否足够确定”。不要用同一条 ROC、同一个阈值同时决定三件事。
-- **当前没有任何现场标定。** 00 中的 `oneToOneAccept=0.40`、`oneToOneReview=0.30`、`oneToNAccept=0.50`、`oneToNReview=0.35`、`oneToNMargin=0.08`，以及 `quality-v1` 下的所有阈值，都是待验证的默认值，不是“推荐阈值”或“达标阈值”。在当前 UI/文案/报告中必须称为“未标定”。
+- **当前没有任何现场标定。** 00 中的 `oneToOneAccept=0.40`、`oneToOneReview=0.30`、`oneToNAccept=0.50`、`oneToNReview=0.35`、`oneToNMargin=0.08`，以及 `quality-v1` / OFIQ provider 下的所有初始阈值，都是待验证的默认值，不是“推荐阈值”或“达标阈值”。在当前 UI/文案/报告中必须称为“未标定”。
 - **必测两类错误**：本人没通过（误拒）与别人/不在票池的人被放行（误识）。低误识率只有在足够多的非本人试验上才有统计意义；几张演示图只能证明流程，不能证明准确率。
-- `quality.score`（0..100）是启发式展示分，不是同人概率；v0.1 的判定规则不使用它调比对阈值。要把它当“阈值代理”，必须按 §6.4 做带锁定测试集的验证。
+- `quality.score`（0..100）默认是 OFIQ `UnifiedQualityScore.scalar`（heuristic provider 下是启发式展示分）；两者都不是同人概率。v0.1 的判定规则不使用它调比对阈值。要把它当“阈值代理”，必须按 §6.4 做带锁定测试集的验证。
 - **v0.1 没有活体检测**（`livenessChecked=false`）。APCER/BPCER 目前是“未测”，不是 0%；所有比对数字只覆盖配合式、非攻击的人脸呈现，当前结果不能用于真实放行。
 - **主线顺序**：冻结模型与配置 → 按分层采注册图与闸机抓拍 → 构建同人/非同人及 1:N 票池试验 → 计算指标与置信区间 → 在开发集选阈值 → 锁定测试集验收 → 离线回放 → 试点 A/B → 灰度 → 持续监控与回滚。
 
@@ -34,7 +36,7 @@
 
 | 评测对象 | 要回答的问题 | 阈值/配置入口 | 主指标（详见 §4） |
 |---|---|---|---|
-| 质量门禁 ENROLLMENT | 上传的注册照是否适合建档？ | `app.quality.*`、`quality-v1`，`stage=ENROLLMENT` | 质量误拒率、质量漏放率、重拍率、下游 FNMR |
+| 质量门禁 ENROLLMENT | 上传的注册照是否适合建档？ | `app.quality.*` / `app.quality.ofiq.*`，`quality-v1` 或 `ofiq-1.0.3-policy-v1`，`stage=ENROLLMENT` | 质量误拒率、质量漏放率、重拍率、下游 FNMR |
 | 质量门禁 CAPTURE | 闸机抓拍是否适合比对？ | 同上，`stage=CAPTURE` | 同上 |
 | 1:1 | 持票人与该票模板是否同一人？ | `oneToOneAccept`、`oneToOneReview` | FMR、FNMR、系统 FAR/FRR、ROC/DET、TAR@FAR |
 | 1:N | 有效票池中最好的人是否足够确定？ | `oneToNAccept`、`oneToNReview`、`oneToNMargin` | FMIR、TPIR、top1 命中率、top1−top2 margin、G 的影响 |
@@ -212,7 +214,7 @@ AUTO 不是第三套分数模型，只是路由：有非空 `ticketCode` 走 1:1
 - `Q-FRR`（质量误拒率）= 人工判 `USABLE` 但门禁拒绝的数量 / 人工判 `USABLE` 的总数。
 - `Q-FAR`（质量漏放率）= 人工判 `RETRY` 但门禁通过的数量 / 人工判 `RETRY` 的总数。
 - 逐 issue code：`NO_FACE`、`MULTIPLE_FACES`、`FACE_TOO_SMALL`、`TOO_DARK`、`BLURRY` 等每个 code 的命中数、人工复核后认为该 lint 正确的比例，以及它造成的 `USABLE` 被拒率。不要只报聚合的“通过率”。
-- 展示分 `quality.score` 只能作为辅助：可报它对 `USABLE`/`RETRY` 的 ROC/AUC，但它不是概率，也不是 OFIQ 分，不能拿它单独替代由各项门禁组成的策略评估。
+- 展示分 `quality.score` 只能作为辅助：可报它对 `USABLE`/`RETRY` 的 ROC/AUC；它默认是 OFIQ UQS.scalar（heuristic provider 下是启发式展示分），不是概率，不能拿它单独替代由各项门禁组成的策略评估。
 - 下游联动：按质量分箱/issue 分箱报告质量通过后的 FNMR、复核率；看“拒绝门禁是否真的去掉难例”。质量门禁把好图也拒了会让 Q-FRR 上升，业务上就是重拍/流失。
 - `ENROLLMENT` 与 `CAPTURE` 必须分开：采集分布不同、代价不同（注册被拒=注册转化损失；抓拍被拒=排队和当场重拍）。
 
@@ -350,13 +352,13 @@ AUTO 不是第三套分数模型，只是路由：有非空 `ticketCode` 走 1:1
 ### 6.1 质量门禁阈值的选择
 
 1. 建一个人工标注集：覆盖两个 `stage`、所有层、被拒绝与被通过的样本，按 §4.1 计算 `Q-FRR`、`Q-FAR`、逐 issue 命中与错报；先检查标注者间一致性。
-2. 枚举候选质量策略：`faceWidthRatio`、`brightnessMean`、`contrastStd`、`sharpnessLaplacianVar` 等各项阈值，以及 `NO_FACE`/`MULTIPLE_FACES` 等硬拒绝规则（最终以 `application.yml` 的 `app.quality.*` 为准）。质量分不是概率，不能只对 `quality.score` 切一刀就当作完整策略。
+2. 枚举候选质量策略：`faceWidthRatio`、`brightnessMean`、`contrastStd`、`sharpnessLaplacianVar` 等各项阈值，以及 `NO_FACE`/`MULTIPLE_FACES` 等硬拒绝规则（最终以 `application.yml` 的 `app.quality.*` 为准）。默认 OFIQ provider 下还要单独标定 `app.quality.ofiq.*` 的 UQS/IED 阈值与 SFP=100、任一 scalar 无效→`OFIQ_NOT_ASSESSABLE`；**旧启发式 hard gate 与 OFIQ gate 两者都还生效**。质量分不是概率，不能只对 `quality.score` 切一刀就当作完整策略。
 3. 为两类错误定成本：`USABLE` 被拒导致重拍、流失、柜台工作；`RETRY` 被放行导致后续 FNMR 高、复核多、体验差。用验证集选代价较小的可行策略；记录不同策略的 Q-FRR/Q-FAR 曲线。
 4. 在锁定测试集上验收；按 `stage`、层分别报告；检查是否有某层（如逆光、老年）被系统性误拒。若只有总分变好但某层变差，不能算通过。
 5. 用下游数据检查：质量通过子集的 FNMR、复核率是否可接受；质量门禁是否只是把难例推给人工复核/重拍。
-6. 质量策略改动同样要版本化（例如 `quality-v1 → quality-v2`），并进审计；不要只改 `application.yml` 不留记录。
+6. 质量策略改动同样要版本化（例如 `quality-v1 → quality-v2`，OFIQ 下 `ofiq-1.0.3-policy-v1 → …-v2`），并进审计；不要只改 `application.yml` 不留记录。
 
-**当前 v0.1 的全局限制**：`quality-v1` 没有按环境/闸机分别的策略和多套阈值；如果现场数据表明某个条件需要不同阈值，不要偷偷按条件改代码，先把需要分条件的证据和规则写下来，作为契约变更再实施。
+**当前 v0.1 的全局限制**：默认 OFIQ policy（以及 `quality-v1`）没有按环境/闸机分别的策略和多套阈值；如果现场数据表明某个条件需要不同阈值，不要偷偷按条件改代码，先把需要分条件的证据和规则写下来，作为契约变更再实施。
 
 ### 6.2 业务代价与 operating point（1:1、1:N 通用）
 
@@ -393,7 +395,7 @@ AUTO 不是第三套分数模型，只是路由：有非空 `ticketCode` 走 1:1
 
 ### 6.4 质量分能否作为比对阈值的代理：验证方法
 
-**v0.1 的答案：不能直接使用。** `quality.score` 是 0..100 的启发式展示分，没有标定为同人概率，也不是 SFace 相似度；00 的 PASS/REVIEW/REJECT 规则只依赖 score 与配置阈值。下面只是**验证假设的方法**，不是授权现在在决策里按质量分改阈值。
+**v0.1 的答案：不能直接使用。** `quality.score` 默认是 OFIQ UQS.scalar（heuristic provider 下是启发式展示分），没有标定为同人概率，也不是 SFace 相似度；00 的 PASS/REVIEW/REJECT 规则只依赖 score 与配置阈值。下面只是**验证假设的方法**，不是授权现在在决策里按质量分改阈值。
 
 要验证的假设 `H_q`：记 `q = quality.score`。在同一个 SFace 分数附近，q 较高时 mated 概率更高，即 q 对同人/非同人有额外的区分信息。实际要检验的收益形式是：在相同总体 FMR 预算下，按预注册的单调规则让阈值 `t(q)` 随 q 变化，能降低 FNMR，且任意 q 分箱的 FMR 都不超过分箱上限。注意“q 高的人更容易比对成功”本身不等于可安全用 q 当阈值代理——若非本人分布也随 q 移位，可能两头都变。
 
@@ -551,7 +553,7 @@ AUTO 不是第三套分数模型，只是路由：有非空 `ticketCode` 走 1:1
 - 不能把演示图、合成图或同事照片上的 smoke test 写成现场证据。
 - 不能声称活体/防伪能力，或给出 APCER/BPCER 数字（v0.1 未测，不是 0%）。
 - 不能仅凭随机非同人配对或低质量演示声称覆盖“所有冒充者”；没有对抗性测试就没有最坏情况保证。
-- 不能把 `quality.score` 当同人概率、把 SFace score 当概率、或把 `quality-v1` 说成 OFIQ/ISO 29794-5 合规。
+- 不能把 `quality.score`（OFIQ UQS 或启发式分）当同人概率、把 SFace score 当概率，或把接入 OFIQ 1.0.3 说成 ISO/IEC 29794-5 认证/合规（阈值仍未标定）。
 - 不能证明“误识率为 0”：0 次观察只给统计上界；也不能证明未来不漂移。
 - 不能把按对统计的 FMR 与按尝试统计的系统 FAR 混用，也不能没有权重就直接把某层样本外推到总体。
 

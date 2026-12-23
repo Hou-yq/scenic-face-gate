@@ -27,7 +27,21 @@ app:
   models-dir: ./models
   state-file: ./data/state.json
   quality:
+    # Active quality provider: ofiq (OFIQ 1.0.3 reference implementation plus the existing
+    # heuristic hard gate) or heuristic (legacy quality-v1). Override with
+    # --app.quality.provider=heuristic / APP_QUALITY_PROVIDER=heuristic.
+    provider: ofiq
     policy-version: quality-v1
+    # OFIQ 1.0.3 settings (used when provider=ofiq). Initial thresholds are placeholders and
+    # not calibrated. OFIQ scalars are 0..100 (higher is better) and -1 = FailureToAssess.
+    ofiq:
+      home: ./ofiq
+      timeout-ms: 120000
+      policy-version: ofiq-1.0.3-policy-v1
+      enrollment-min-unified-score: 50
+      capture-min-unified-score: 40
+      enrollment-min-inter-eye-distance: 50
+      capture-min-inter-eye-distance: 30
     # Heuristic quality gate (not OFIQ / ISO 29794-5). ENROLLMENT is stricter than CAPTURE.
     # Every threshold below can be overridden by the environment, e.g.
     #   APP_QUALITY_ENROLLMENT_BRIGHTNESS_MIN=50

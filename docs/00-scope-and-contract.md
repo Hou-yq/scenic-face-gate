@@ -1,6 +1,8 @@
 # 景区人脸闸机核验原型 v0.1 — 范围与实现契约
 
 > 状态：Lead 初稿，2026-12-23。后端、前端与文档都以本文件为规范；如需偏离，先在这里改并通知 Lead。
+>
+> **2026-12-23 OFIQ 接入 amendment**：默认质量 provider 为 `ofiq` = OFIQ 1.0.3 + 既有启发式 hard gate（旧 11 个 issue / 阈值全部保留）；`--app.quality.provider=heuristic` / `APP_QUALITY_PROVIDER=heuristic` 可切回 `quality-v1`。新增 4 个 issue code：`OFIQ_LOW_UNIFIED_QUALITY_SCORE`、`OFIQ_LOW_INTER_EYE_DISTANCE`、`OFIQ_SINGLE_FACE_PRESENT_FAILED`、`OFIQ_NOT_ASSESSABLE`；新增可选 `quality.ofiq`。`passed = heuristic.passed && OFIQ issues empty`；UQS 合法时 `score=UnifiedQualityScore.scalar`（0-100、越高越好、不是概率），`policyVersion=ofiq-1.0.3-policy-v1`；`metrics` 仍为旧 9 字段。OFIQ 进程失败 500 `INTERNAL_ERROR`、不写记录、不回退。详见 §6 与 [10](10-ofiq-integration.md)。此前“质量评估不是 OFIQ / 启发式占位”的表述仅适用于 2026-12-23 前或 heuristic provider；**所有阈值仍未标定**。
 
 ## 1. 目标
 
@@ -15,7 +17,7 @@
 - 不做真实活体检测 / 防伪。当前版本 `livenessChecked=false`，UI 必须显著提示“不能用于真实放行”。
 - 不接真实票务系统。票号是调用方传入的字符串；有效期、可用次数在原型里按默认值/入参模拟。
 - 不做生产级认证、多租户、限流、集群/高可用。当前是**单实例、本地状态文件**的生产前原型。
-- 质量评估不是 OFIQ / ISO 29794-5：先用 OpenCV + 启发式质量指标占位；OFIQ 适配与真正标定留到现场数据到位后。
+- 质量评估：默认 `ofiq` provider = 旧 OpenCV 启发式指标 hard gate + OFIQ 1.0.3 scalar 门；可用 `heuristic` provider 切回 `quality-v1`。OFIQ 只做图像质量，不等于 ISO/IEC 29794-5 认证；阈值未用现场数据标定。
 - 不做跨景区/多摄像头管理。默认只有一个景区、一个逻辑闸机（`gateId` 仅记录用途）。
 
 ## 3. 术语与默认假设
@@ -84,6 +86,9 @@
 ### 5.2 建档
 `POST /api/enrollments` — `multipart/form-data` 字段：`image`(文件，必填)、`ticketCode`(文本，必填)、`consent`(文本 true/false，必填)、可选 `consentVersion`、`validFrom`、`validTo`、`maxEntries`。
 成功/质量不通过均 HTTP 200，响应：
+
+> 注（2026-12-23 OFIQ amendment）：以下 JSON 示例是 heuristic provider 的旧 `quality-v1` 形态；默认 OFIQ provider 下 `policyVersion=ofiq-1.0.3-policy-v1`、`score=UQS.scalar`，并多出可选 `ofiq` 对象（字段见 [10](10-ofiq-integration.md) §5）。
+
 ```json
 {
   "accepted": true,
@@ -149,12 +154,14 @@
 错误码：`VALIDATION_ERROR`(400), `CONSENT_REQUIRED`(400), `TICKET_ALREADY_ENROLLED`(409), `ENROLLMENT_NOT_FOUND`(404), `IMAGE_REQUIRED`(400), `INTERNAL_ERROR`(500)。
 未知异常统一 500 `INTERNAL_ERROR`，不要把栈泄露给前端。
 
-## 6. 质量门禁（启发式，待标定）
+## 6. 质量门禁（默认 OFIQ 1.0.3 + 旧启发式 hard gate，待标定）
 
 由 `FaceAnalysis`（OpenCV）给：imageWidth, imageHeight, faceCount, faceConfidence, faceWidthPx, faceWidthRatio, brightnessMean, contrastStd, sharpnessLaplacianVar，另加 SFace 128 维 embedding。
 两个策略（ENROLLMENT 严于 CAPTURE），阈值集中放在 `application.yml` 的 `app.quality.*` 并可被环境变量覆盖（初始默认值由引擎 agent 用样图实测后提出，并在 README/quality 文档写明）。
 必须检查的 issue codes（小写？全大写 snake）：`IMAGE_UNREADABLE`(这不是质量检查内部，可 400 也可), `IMAGE_TOO_SMALL`, `NO_FACE`, `MULTIPLE_FACES`, `FACE_TOO_SMALL`, `FACE_TOO_LARGE`, `LOW_FACE_CONFIDENCE`, `TOO_DARK`, `TOO_BRIGHT`, `LOW_CONTRAST`, `BLURRY`。
-每项 issue 有中文 `message` 和 `code`。`quality.score` 0..100 为启发式展示分，**不是 OFIQ 分**。`quality.policyVersion` 如 `quality-v1`。
+每项 issue 有中文 `message` 和 `code`。
+
+**2026-12-23 起默认 `app.quality.provider: ofiq`**：先跑旧启发式 hard gate（上面的旧 issue / 阈值全部保留），再追加 OFIQ 1.0.3 gate。OFIQ scalar 为 0..100、越高越好，`-1` = FailureToAssess。初始阈值（未标定）：ENROLLMENT UQS ≥ 50、IED ≥ 50；CAPTURE UQS ≥ 40、IED ≥ 30；两 stage `SingleFacePresent.scalar == 100`。OFIQ issue 共 4 个：`OFIQ_LOW_UNIFIED_QUALITY_SCORE`、`OFIQ_LOW_INTER_EYE_DISTANCE`、`OFIQ_SINGLE_FACE_PRESENT_FAILED`、`OFIQ_NOT_ASSESSABLE`（任一 scalar 为 -1 / 无效）。`passed = heuristic.passed && OFIQ issues empty`。UQS 合法时 `quality.score = UnifiedQualityScore.scalar`，否则 null；默认 OFIQ 下 `quality.policyVersion = ofiq-1.0.3-policy-v1`；`quality.metrics` 仍为旧 9 字段。可选 `quality.ofiq` 字段见 [10](10-ofiq-integration.md) §5。OFIQ 进程缺失 / 超时 / 非零退出 / CSV 不完整 → 500 `INTERNAL_ERROR`、不写记录、不回退；`IMAGE_UNREADABLE` 不调用 OFIQ。heuristic provider 下 `quality.score` 仍是旧的 100−扣分展示分、`policyVersion=quality-v1`；切回：`--app.quality.provider=heuristic` 或 `APP_QUALITY_PROVIDER=heuristic`。详见 [10](10-ofiq-integration.md)。
 
 ## 7. 技术栈 / 目录
 
@@ -189,6 +196,6 @@ docs/                                architecture/api/data/compliance/evaluation
 
 - 未实现活体检测：livenessChecked 永远 false；当前结果仅供原型演示。
 - 阈值是 SFace 文档/经验值，**未用景区现场数据标定**。
-- 质量评估为启发式（亮度/对比度/清晰度/人脸框），不是 OFIQ、也不是 ISO 29794-5 合规评价。
+- 默认质量门禁为 OFIQ 1.0.3 + 旧启发式 hard gate（可切回 heuristic provider）；阈值未用现场数据标定，OFIQ 接入不等于 ISO/IEC 29794-5 认证或已完成合规评价。
 - 单实例 JSON 存储、无鉴权，仅本机演示。
 - 游客上传照片是否本人未校验（需后续接实名/活体）。

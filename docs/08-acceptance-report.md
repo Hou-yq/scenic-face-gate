@@ -6,6 +6,8 @@
 - 写入范围：仅本文件；未修改 `src/`、`pom.xml` 或其他 `docs/` 文件；未执行 git commit。
 - **结论：通过（v0.1 原型，无阻塞性缺陷）。** 仍有若干低优先级偏差与风险，见 §6。
 
+> **OFIQ 更新（2026-12-23 后）**：本报告是 OFIQ 接入前的验收快照（当时质量 provider=heuristic，59 tests 等）。OFIQ 1.0.3 已接入为默认质量 provider（旧启发式 hard gate 保留）；最新事实与测试（默认 81 run / 0 fail / 1 skipped；`OFIQ_INTEGRATION=true` 时 81 / 0 / 0，约 44 s）见 [10](10-ofiq-integration.md)。下文的“质量是启发式”“quality-v1”“59 tests”等仅描述该快照。
+
 ## 1. 环境与工件
 
 | 项 | 实际值 |
@@ -51,7 +53,7 @@ QA 在 clean 前直接读取过 `target/surefire-reports/*.txt`：
 - **DecisionEngine**：模式解析（ONE_TO_ONE 恒 1:1，ONE_TO_N 恒 1:N，AUTO 按非空票码 → 1:1 / 否则 1:N）；1:1 的 `>= accept` / `>= review` 阈值分流、1:N 的 best−second ≥ margin（无 second 直接过）与 review 区间与契约 §4.2 一致；cosine 做了 [-1,1] 钳制与零向量处理。
 - **VerificationService**：质量 → effectiveMode → 1:1 检查顺序（缺票 → 无 ACTIVE 建档 → 未生效 → 过期 → 用尽 → 打分）与 1:N 有效票池过滤（ACTIVE ∧ validFrom≤now≤validTo ∧ entriesUsed<maxEntries）正确；一次核验只取一个 `now`；只有 PASS 才把 `entriesUsed+1`，且在与记录同一次 `store.transaction` 和 `save()` 中完成；所有结果（含 QUALITY_REJECTED）都会写 VerificationRecord；阈值按 effectiveMode 取，1:1 的 marginThreshold=null；质量失败仍解析 mode 和阈值（A-2）。
 - **EnrollmentService**：顺序为 consent → ticketCode/字段 → ENROLLMENT 质量 → 重复票码 → 保存（A-10）；质量不通过返回 200 / `accepted:false` / enrollmentId=null / createdAt=null 且不保存；`maxEntries` 1..100、validTo>validFrom、默认 validFrom=now、validTo=now+24h（不是 validFrom+24h）；文本 trim、consent 去空白后忽略大小写比较 `true`。
-- **QualityService**：issue 由配置阈值推导，passed ⇔ issues 为空；score 为 0..100 的扣分启发式展示分（非 OFIQ）；ENROLLMENT 与 CAPTURE 两套策略；`IMAGE_UNREADABLE` 走 200 质量失败（score=null）。
+- **QualityService（接入前快照，heuristic provider）**：issue 由配置阈值推导，passed ⇔ issues 为空；score 为 0..100 的扣分启发式展示分（非 OFIQ）；ENROLLMENT 与 CAPTURE 两套策略；`IMAGE_UNREADABLE` 走 200 质量失败（score=null）。OFIQ 接入后的语义见 [10](10-ofiq-integration.md)。
 - **StateStore**：`synchronized read/transaction`、事务前 Jackson 深拷贝并在异常时回滚、临时文件 + `ATOMIC_MOVE` 覆盖写；持久化模型只含 embedding（float[]）、质量快照、票务/同意元数据，不含原图字节。
 - **ConfigService**：PUT 只接受 mode / thresholds 子集，合并后校验整体阈值；成功 version+1、updatedBy=admin 并追加一条 CONFIG_UPDATED；无实际变化的成功 PUT 也 +1 并审计；失败不改版本不写审计。
 - **OpenCvFaceEngine**：YuNet 检测 + SFace 128 维特征，模型版本常量正确；图片不可解码抛 IMAGE_UNREADABLE；无脸不是异常。
@@ -155,7 +157,7 @@ curl.exe -sS "$BASE2/api/admin/audit?limit=abc"
 | 低（边界语义） | 未定义路径/方法的错误码映射 | `GlobalExceptionHandler` 将 NoResourceFoundException 映射为 404 `ENROLLMENT_NOT_FOUND`，将 HttpRequestMethodNotSupportedException 映射为 400 `VALIDATION_ERROR`。不属于契约的 9 个端点，但可能误导客户端/监控。 |
 | 中（容量/性能风险） | 全量深拷贝 + 无界历史 | `StateStore.transaction` 每次写都 Jackson 深拷贝整个 state（含全部 embedding），所有读写共用一把 synchronized 锁；verifications / audits 列表没有上限或清理。本次数据很小（13 KB）时 latencyMs 观察到 50–97 ms；长期演示数据增长后内存/延迟/每次写盘 I/O 会放大。建议加保留上限或换存储。 |
 | 中（恢复/隐私风险） | 单 JSON、明文 embedding、无备份 | 状态文件损坏/为空时 StateStore 启动即失败（无自动恢复/备份）；embedding 与同意元数据以明文 JSON 落盘。单实例本地原型可接受，但属于上线前必须处理项。 |
-| 固有限制（非缺陷） | 不能用于真实放行 | 实测每次响应的 livenessChecked 都是 false；没有活体检测；阈值是未标定的占位值；质量是启发式（非 OFIQ）；无鉴权。与契约 §2 / §9 一致，只是提醒验收仅针对 v0.1 原型。 |
+| 固有限制（非缺陷） | 不能用于真实放行 | 实测每次响应的 livenessChecked 都是 false；没有活体检测；阈值是未标定的占位值；**接入前快照**质量是启发式（非 OFIQ），现默认 OFIQ 1.0.3 + 旧启发式 hard gate（[10](10-ofiq-integration.md)）；无鉴权。与契约 §2 / §9 一致，只是提醒验收仅针对 v0.1 原型。 |
 
 ## 7. 未做 / 未覆盖（如实说明）
 

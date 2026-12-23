@@ -8,6 +8,8 @@
 > **读者**：Lead、后端、视觉、前端、验收与法务。  
 > **性质**：**本文不是法律意见**，也不构成“已合规”的结论。法规、国家标准和执法口径会变化；涉及真实游客上线前，应由中国大陆执业律师结合景区主体、票务模式、部署位置和现场情况出具正式意见，并视需要向属地网信、公安等部门确认。本文中的时效数字除标注为法定义务外，均为**建议设计值**，不是法定答案。
 
+> **2026-12-23 OFIQ 接入补记**：默认质量 provider 现为 `ofiq`（OFIQ 1.0.3 + 旧启发式 hard gate，可切回 heuristic）。`OfiqClient` 为每次请求在 `java.io.tmpdir/scenic-ofiq-*` 写 `upload.<ext>`、CSV、log，调用结束（含异常/超时）在 `finally` 递归删除（best-effort）。因此“原图只在内存 / 不写临时文件”的旧表述不再严格成立：这是一次请求内的一次性临时副本，不是持久化。需按 [10](10-ofiq-integration.md) §8 限制权限、清理孤儿、删除失败告警；其余合规 blocker 不变。OFIQ 接入不等于 ISO 认证或已标定。
+
 **结论先行**：v0.1 是一个用于验证技术路线、可本地演示的原型，**不得用于真实游客刷脸放行，也不得把本说明书当作真实运营的合规依据**。即使补上同意弹窗，也不能自动解决“必要性”和“公共场所安装”两项前置合法性问题。本文第 7、8 节如实列出当前缺口；在第 8 节 blocker 全部关闭、并取得法务书面结论之前，系统只能使用合成数据在隔离环境演示。
 
 ---
@@ -137,7 +139,7 @@
 
 | 编号 | 处理活动 | 目的 | 主要字段 | 当前原型现状 | 建议目标保存期限 / 到期处理 | 共享方 |
 |---|---|---|---|---|---|---|
-| A01 | 采集上传照（建档） | 验证照片可用并提取模板 | 上传图片字节（可能含 EXIF）；imageWidth/imageHeight 等由解码得到；请求元数据 | 代码复核：MultipartSupport.java:14-20 用 file.getBytes() 读入内存；application.yml:11-18 阈值 12MB≥单文件 10MB，按 multipart 语义不落临时文件；未发现图片写盘。仍缺真实 HTTP 临时目录/日志抽检（§7.1） | **原则不落盘**：内存处理，请求结束即释放；禁止写日志/临时文件/缩略图；若框架产生 multipart 临时文件须用后立即删。EXIF 不用于任何目的 | 无 |
+| A01 | 采集上传照（建档） | 验证照片可用并提取模板 | 上传图片字节（可能含 EXIF）；imageWidth/imageHeight 等由解码得到；请求元数据 | 代码复核：MultipartSupport.java:14-20 用 file.getBytes() 读入内存；application.yml:11-18 阈值 12MB≥单文件 10MB，按 multipart 语义不落临时文件；未发现图片写盘。仍缺真实 HTTP 临时目录/日志抽检（§7.1） | **原则不落盘**：内存处理，请求结束即释放；禁止写日志/临时文件/缩略图；若框架产生 multipart 临时文件须用后立即删。**默认 OFIQ provider 的请求内临时目录是唯一例外，见顶部补记与 [10](10-ofiq-integration.md) §8。** EXIF 不用于任何目的 | 无 |
 | A02 | 建档质量评估 | 筛掉不合格照片，降低误识/误拒 | quality：passed、score、stage、policyVersion、issues[]、metrics（faceCount、faceConfidence、faceWidthPx、faceWidthRatio、brightnessMean、contrastStd、sharpnessLaplacianVar 等） | 通过才写入 enrollment 的 quality 快照；不通过不保存记录 | 与 Enrollment 同生命周期；不得无限期单存 | 无 |
 | A03 | 提取人脸模板 | 生成比对特征 | embedding[128]（SFace）、modelVersion | 只在质量通过后计算并保存 | 见 A04；**禁止将模板或可逆特征另存分析库** | 无 |
 | A04 | 保存模板 / 建档记录（含有效票池） | 闸机 1:1 取模板、1:N 在有效票池比对 | enrollmentId、ticketCode、embedding、quality 快照、status、validFrom、validTo、maxEntries、entriesUsed、modelVersion、createdAt、consentVersion、consentedAt、revokedAt | 代码复核：state.json 持久化（StateStore.java:144-176）。Enrollment.java:25-26 另存 consentVersion 与 consentedAt（EnrollmentService.java:139-141）；consentVersion 缺省 v1、UI 不发送 → 全部 v1。无告知文本哈希/purposeScope/撤回状态；到期/用完不删（无 @Scheduled），只在有效票池过滤。 | 在原始目的结束时（validTo 届满、entriesUsed 达 maxEntries、撤回、REVOKED、服务停止）立即停止使用；**建议 24 小时内硬删除**。如确需争议取证宽限，须另行论证且尽量短 | 无 |
@@ -286,10 +288,10 @@
 
 - **E01 功能默认关闭**：生产配置默认不启用刷脸；`mode` 只有通过法律意见与 PIPIA 后才可配置为 ONE_TO_ONE/其他。demo profile 明确写“禁止真实数据”。
 - **E02 字段白名单**：收件只为 `image`、`ticketCode`、consent evidence 和必要的有效期/次数；不接收 name/phone/idCard；拒绝多余 form 字段（警惕表单注入）。
-- **E03 上传安全与不落盘**：限制格式、像素/字节上限，校验 MIME/魔数，解码后才使用；不服从客户端文件名作为路径；**原图只在内存**；不写磁盘、不写日志、不生成缩略图/人脸小图/临时文件；若容器/框架会落临时文件，配置立即删除并写测试。EXIF/GPS 不读取、不保存。
+- **E03 上传安全与不落盘**：限制格式、像素/字节上限，校验 MIME/魔数，解码后才使用；不服从客户端文件名作为路径；**原图一般只在内存**。默认 OFIQ provider 的唯一例外：为调用 OFIQ CLI，逐请求写 `java.io.tmpdir/scenic-ofiq-*/upload.<ext>`（同目录 CSV/log）并在 `finally` 删除——请求内临时副本、非持久化；需专用 tmp、权限限制、孤儿清理、删除失败告警（[10](10-ofiq-integration.md) §8）。除此之外不写磁盘、不写日志、不生成缩略图/人脸小图/临时文件。EXIF/GPS 不读取、不保存。
 - **E04 前端最小化**：拍照/选图上传后及时释放 object URL；不在 localStorage/sessionStorage/URL 中保存图片、模板、分数或票号全量；不接第三方统计/广告/热力图 SDK。
 - **E05 记录字段最小化**：核验记录不保存抓拍原图或抓拍 embedding；列表接口默认掩码 `ticketCode`（如尾号）；不向大屏、日志、错误页暴露分数、模板、candidateEnrollmentId；页面只展示必要结果。
-- **E06 原型标识**：`livenessChecked=false` 必须始终体现在 API 响应与 UI 显著位置；未接活体前不得向真实闸机发送开闸指令。质量分只是启发式展示分，不得宣称 OFIQ/ISO 认证。
+- **E06 原型标识**：`livenessChecked=false` 必须始终体现在 API 响应与 UI 显著位置；未接活体前不得向真实闸机发送开闸指令。默认 OFIQ provider 下 `quality.score=UnifiedQualityScore.scalar`（0..100，不是概率）；heuristic provider 下才是启发式展示分。不得宣称 OFIQ 接入等于 ISO/IEC 29794-5 认证（阈值也未标定）。
 
 ### 5.2 访问控制、认证与授权
 
@@ -406,7 +408,7 @@
 | G-08 | 公共场所显著提示、合理采集区域、禁止私密空间（PIPL 26；人脸办法 13）；无障碍（第 5 条） | 无现场标识/采集范围设计；摄像头与排队人群边界未定义 | **Blocker** | 先于摄像头的显著告示；取景与触发限位、对无关路人丢弃；无障碍/人工协助 |
 | G-09 | 未满 14 周岁须监护人同意 + 专门规则（PIPL 31；人脸办法 7） | 代码复核：Enrollment.java:14-27 无年龄/监护人/专门规则字段，全仓无 guardian/minor 流程 | **Blocker** | 监护人同意流程 + 专门规则；做不到则硬禁止未满 14 建档 |
 | G-10 | 严格保护；活体/防伪能力（PIPL 51；人脸办法 14；可靠性） | 代码复核：VerificationService.java:205 与 HealthController.java:27 硬编码 livenessChecked=false；无活体检测代码 | **Blocker** | 接入经评估的活体/防伪并验证；**未接入不得真实开闸** |
-| G-11 | 处理须保证信息质量与准确（PIPL 8）；特定目的充分必要（办法 4） | 相似度阈值与质量阈值是经验值、启发式质量分数；无现场数据标定 | **Blocker** | 现场数据 FAR/FRR/ROC 评估、阈值版本化、质量策略复标、误识/误拒监控 |
+| G-11 | 处理须保证信息质量与准确（PIPL 8）；特定目的充分必要（办法 4） | 相似度阈值与质量阈值是经验值；默认质量门禁是旧启发式 hard gate + OFIQ 1.0.3 的未标定初始 scalar 阈值（UQS/IED/SFP）；无现场数据标定 | **Blocker** | 现场数据 FAR/FRR/ROC 评估、阈值版本化、质量策略复标、误识/误拒监控；[06](06-evaluation-and-thresholds.md) §6.1 |
 | G-12 | 核验对象真实性（系统安全 + 防止他人冒用） | 未校验上传照片是否本人（契约 §9 自述） | **Blocker** | 活体 + 本人/渠道身份核验方案；不能只凭一张照片建档 |
 | G-13 | 1:N/AUTO 属“辨识特定个人”，属目的/方式/范围变化（人脸办法 19；PIPL 14） | 代码复核：Enrollment.java:14-27 无 consentScope 字段；GateConfig.mode 为全局配置（AdminController.java:27-42 可 PUT），切 1:N 不校验同意范围/PIPIA 版本 | **Blocker** | 默认禁 1:N；记录并校验 consentScope；重新告知、单独同意、PIPIA 更新后才可放开 |
 | G-14 | 访问控制、授权管理（PIPL 51；人脸办法 14） | 代码复核：pom.xml 无安全依赖；main 无 SecurityFilterChain/@PreAuthorize/Filter/Interceptor。AdminController.java:27-42、EnrollmentController.java:43-52、VerificationController.java:34-39 均匿名可调；application.yml:1-6 未设 server.address（默认不只绑定回环）；无限流/防枚举。匿名可读 ticketCode、分数、quality | **Blocker** | 认证 + RBAC/最小权 + MFA（管理员）+ 限流/防枚举 + 权限评审；匿名访问必须 401/403 |
@@ -420,7 +422,7 @@
 | G-22 | 泄露立即补救 + 通知部门和个人（PIPL 57） | 无应急预案、无 7×24 联系人、无演练 | **Blocker** | 审批版预案、联系人、模板、演练记录；事件台账 |
 | G-23 | 个人权利与投诉机制（PIPL 44–50） | 只有列表/删除；无查阅复制、更正、限制、解释、投诉入口与流程 | **Blocker** | 权利受理渠道 + 工单/SLA + 台账；拒绝须说明理由；公开联系人 |
 | G-24 | 自动化决策透明度、说明、人工复核、拒绝仅自动化（PIPL 24） | MANUAL_REVIEW 只覆盖分数带；无对外申诉/说明渠道；REJECT 无人工介入路径 | **Blocker** | 人工复核 SOP + 申诉窗口 + 可理解理由 + 记录；不能仅自动拒绝 |
-| G-25 | 原图、抓拍不持久化（最小化） | 代码复核（正向）：原图仅内存——MultipartSupport.java:14-20 file.getBytes()；EnrollmentService.java:101-141 只写 quality+embedding；Enrollment.java 无图片字段；application.yml:11-18 max-file 10MB、file-size-threshold 12MB 不留临时文件；未见图片 write 调用。局限：无真实 HTTP 的临时目录/日志自动验证；StateStore.java:150-176 的 state.json.*.tmp 是明文 embedding 副本（非原图），崩溃可能残留 | 验证（正向，代码复核；运行时待抽检） | 跑测试 + 查 state.json、日志、临时目录无原图；释放内存/临时文件 |
+| G-25 | 原图、抓拍不持久化（最小化） | 代码复核（正向）：原图通常只在内存（默认 OFIQ provider 有一次请求临时副本，见末尾）——MultipartSupport.java:14-20 file.getBytes()；EnrollmentService.java:101-141 只写 quality+embedding；Enrollment.java 无图片字段；application.yml:11-18 max-file 10MB、file-size-threshold 12MB 不留临时文件；未见图片 write 调用。局限：无真实 HTTP 的临时目录/日志自动验证；StateStore.java:150-176 的 state.json.*.tmp 是明文 embedding 副本（非原图），崩溃可能残留 | 验证（正向，代码复核；运行时待抽检） | 跑测试 + 查 state.json、日志、临时目录无原图；释放内存/临时文件。**2026-12-23 OFIQ 更新**：默认 OFIQ provider 为调用 CLI，会按 [10](10-ofiq-integration.md) §8 在 `java.io.tmpdir/scenic-ofiq-*` 写请求内上传临时副本（upload/CSV/log），`finally` 递归删除，best-effort——这是唯一获准例外，不是持久化；需权限/孤儿清理/删除失败告警 |
 | G-26 | 共享/委托/跨境管理（PIPL 21/23/38–39） | 当前无对外共享、无真实票务/云；但无 DPA 模板、无运行期外呼核查 | GA | 供应商清单与 DPA；抓包/出站白名单证明无外呼；跨境默认禁止 |
 | G-27 | 10 万人备案；100 万人指负责人；合规审计（办法 15；审计办法 4/12） | 无存储人数台账，无备案/负责人/审计安排 | GA（阈值触发） | 人数台账、阈值触发流程、备案回执/负责人公开；定期审计记录 |
 | G-28 | 内部制度、培训、安全测试、供应链 | 无内控制度、无培训、无渗透/漏洞测试、无 SBOM | GA | 制度发布、培训考核、渗透/扫描报告与整改、SBOM、漏洞管理 |

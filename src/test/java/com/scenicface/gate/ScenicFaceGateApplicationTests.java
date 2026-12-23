@@ -34,7 +34,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * real Servlet multipart stack and the global exception handler. The single FaceEngine bean is
  * replaced by a Mockito mock so OpenCvFaceEngine (and its native libraries) are never created.
  */
-@SpringBootTest
+// application.yml selects OFIQ by default; this smoke test explicitly pins the legacy provider
+// so it stays fast and does not need OFIQSampleApp.exe. OFIQ wiring is covered separately.
+@SpringBootTest(properties = "app.quality.provider=heuristic")
 @AutoConfigureMockMvc
 class ScenicFaceGateApplicationTests {
 
@@ -66,6 +68,16 @@ class ScenicFaceGateApplicationTests {
         assertThat(qualityProperties.getCapture().getMinImageWidth()).isEqualTo(320);
         assertThat(qualityProperties.getCapture().getBrightnessMin()).isEqualTo(35.0);
         assertThat(qualityProperties.getCapture().getBrightnessMax()).isEqualTo(225.0);
+
+        // The OFIQ settings still bind from application.yml even while the test pins heuristic.
+        assertThat(qualityProperties.getProvider()).isEqualTo("heuristic");
+        assertThat(qualityProperties.getOfiq().getHome()).isEqualTo("./ofiq");
+        assertThat(qualityProperties.getOfiq().getTimeoutMs()).isEqualTo(120000L);
+        assertThat(qualityProperties.getOfiq().getPolicyVersion()).isEqualTo("ofiq-1.0.3-policy-v1");
+        assertThat(qualityProperties.getOfiq().getEnrollmentMinUnifiedScore()).isEqualTo(50.0);
+        assertThat(qualityProperties.getOfiq().getCaptureMinUnifiedScore()).isEqualTo(40.0);
+        assertThat(qualityProperties.getOfiq().getEnrollmentMinInterEyeDistance()).isEqualTo(50.0);
+        assertThat(qualityProperties.getOfiq().getCaptureMinInterEyeDistance()).isEqualTo(30.0);
 
         FaceAnalysis good = Fixtures.good().build();
         when(faceEngine.analyze(any(byte[].class))).thenReturn(good);

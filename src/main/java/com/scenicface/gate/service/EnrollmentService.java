@@ -107,7 +107,7 @@ public class EnrollmentService {
         }
         QualityReport quality = analysis == null
                 ? qualityService.assessUnreadable(QualityStage.ENROLLMENT)
-                : qualityService.assess(analysis, QualityStage.ENROLLMENT);
+                : qualityService.assess(imageBytes, analysis, QualityStage.ENROLLMENT);
 
         if (!quality.passed()) {
             String message = quality.issues().isEmpty()

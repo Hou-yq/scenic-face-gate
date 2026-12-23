@@ -7,6 +7,8 @@
 > 标记：**[原型 v0.1]**＝契约要求在 v0.1 原型实现的能力；**[设计]**＝本文为放量/生产化提出的方案，**v0.1 未实现**；**[待确认]**＝契约未钉死、需评审或实测决定的点。
 >
 > “已实现”只以契约和实际合入代码/测试为限。本文的框图、时序图和演进讨论都不是运行证据；全文不引用任何吞吐、时延、准确率或容量实测数据。§10 给出实现边界。
+>
+> **2026-12-23 OFIQ 接入更新**：默认 `app.quality.provider=ofiq` = 旧启发式 hard gate + OFIQ 1.0.3（`--app.quality.provider=heuristic` / `APP_QUALITY_PROVIDER=heuristic` 可切回 `quality-v1`）。新增 `quality.ofiq` 与 4 个 `OFIQ_*` issue；OFIQ 进程失败 500、不写记录、不回退。详见 [10](10-ofiq-integration.md)。本文中“OFIQ 未实现 / 质量评估仅为启发式”的表述仅适用于 2026-12-23 前或 heuristic provider。
 
 ## 0. 一页结论
 
@@ -14,7 +16,7 @@
 - **质量门禁先于比对**：建档用 ENROLLMENT 策略，闸机抓拍用 CAPTURE 策略；核验质量不通过仍要写一条核验记录，但不比对、不改次数。
 - **AUTO 只按“有没有非空 ticketCode”选择 1:1 或 1:N，绝不在 1:1 失败后自动回退到 1:N**。只有 `PASS` 才允许开闸；`MANUAL_REVIEW` 转人工、不开闸。
 - 1:N 只搜**有效票池**：`status=ACTIVE ∧ validFrom≤now≤validTo ∧ entriesUsed<maxEntries`。原型做逻辑过滤；注册人数未知时不预设容量，放量路线为事务存储 → 分片 → ANN/向量库 → 边缘同步（全部 **[设计]**）。
-- 真实票务、OFIQ、SmartJavaAI、活体检测都只有集成点，**未实现**；当前 `livenessChecked=false`，不能用于真实放行。
+- 真实票务、SmartJavaAI、活体检测仍只有集成点、**未实现**；OFIQ 1.0.3 已接入为默认质量 provider（旧启发式 hard gate 仍保留）。当前 `livenessChecked=false`，不能用于真实放行。
 
 ## 1. 上下文、角色与系统边界
 
@@ -64,7 +66,7 @@ flowchart LR
 - **边界以内**：单个 Spring Boot 进程；其托管静态 UI；进程内 `FaceEngine`（OpenCV Java：YuNet 检测 + SFace 特征，模型文件放在本地）；本地 `./data/state.json`；`application.yml` 中的质量策略配置。
 - **边界以外**：游客终端/相机、闸机客户端及开闸执行机构、管理员浏览器；未来的真实票务、实名、活体、监控。真实票务在 v0.1 没有任何连接。
 - 本系统只输出 JSON 判定，**不直接控制闸机**。安全约定是：**只有 `PASS` 才允许开闸**；`REJECT`、`MANUAL_REVIEW`、超时、5xx、无响应都不开闸。开闸动作及其硬件协议由闸机客户端/后续适配器负责。
-- **明确不在 v0.1**：真实活体或防伪、真实票务、生产级认证、多租户、限流、集群/高可用、跨景区/多摄像头、OFIQ / ISO 29794-5、现场性能与阈值标定（契约 §2、§9）。
+- **明确不在 v0.1**：真实活体或防伪、真实票务、生产级认证、多租户、限流、集群/高可用、跨景区/多摄像头、现场性能与阈值标定（契约 §2、§9）。OFIQ 1.0.3 已接入为默认质量 provider，但不等于 ISO/IEC 29794-5 认证或现场标定。
 - 时间统一为 ISO-8601 的 `java.time.Instant`（输出带 `Z`）。判定用服务端时钟；一次核验请求在开始处取一个 `now` 并在整条规则中复用，窗口边界按契约的 `validFrom ≤ now ≤ validTo`（等号算有效）。
 
 ## 2. 组件图与职责
@@ -135,7 +137,7 @@ flowchart TB
 |---|---|---|
 | web 层与全局异常处理 | 解析 multipart / JSON，调用 service，按契约序列化响应；错误体为 `{"error":{"code","message"}}`；未知异常收敛为 500 `INTERNAL_ERROR` | 不承载业务规则；不鉴权、不限流；500 不把栈给前端（契约 §5.5） |
 | EnrollmentService | 校验 consent、ticketCode、validTo>validFrom、maxEntries 为 1..100 的整数；调用质量门禁；通过后检查同一 ticketCode 的 ACTIVE 冲突；应用默认值并保存 enrollment | 质量不通过为 HTTP 200 `accepted:false` 且不保存；有效票号重复为 409 `TICKET_ALREADY_ENROLLED`；1..100 上限见 §3.1 的 Lead 裁决 |
-| QualityEvaluator | 按 stage 把 FaceAnalysis 的原始度量映射为 `passed`、0..100 展示分、`issues[]`（code + 中文 message）、`policyVersion`、`metrics`；ENROLLMENT 比 CAPTURE 更严；阈值集中在 `application.yml` 的 `app.quality.*` | 启发式占位，不是 OFIQ、不是 ISO 29794-5；不做身份比对；阈值未用景区现场数据标定 |
+| QualityEvaluator（QualityService） | 默认 OFIQ provider：先按 stage 跑旧启发式 hard gate（旧阈值/issue 全保留），再运行 OFIQ 1.0.3 并用其结果合并 `score`、`policyVersion`、`issues`、`ofiq`；`metrics` 仍为 FaceAnalysis 的 9 字段。可切回 heuristic（`quality-v1`）。阈值在 `app.quality.*` / `app.quality.ofiq.*` | 不做身份比对；阈值未用景区现场数据标定；OFIQ 是图像质量，不是活体/ISO 认证。详见 [10](10-ofiq-integration.md) |
 | FaceEngine | 唯一视觉边界：`FaceAnalysis analyze(byte[])`（检测、质量原始度量、embedding）与 `modelVersion()`。无脸不是异常（faceCount=0，人脸相关度量可为 null）；解码失败抛 `FaceEngineException("IMAGE_UNREADABLE")` | 质量阈值、决策与存储都不在 face 包；当前接口见源码 |
 | DecisionEngine | 纯判定：configuredMode + ticketCode → effectiveMode；1:1 / 1:N 的阈值与 margin；输出 decision、reasonCode、message、命中和分数 | 不写存储、不改计数、不控制闸机；副作用由 service 层提交 |
 | 有效票池查询（TicketPool） | 给定时点 `now` 的逻辑集合：`ACTIVE` ∧ 有效期内 ∧ `entriesUsed<maxEntries`；为 1:N 提供候选 | 原型不建物理 ANN 索引；1:1 按 ticketCode 定位后逐项校验（§5） |
@@ -152,7 +154,7 @@ flowchart TB
 - **每次核验都必须有 VerificationRecord，包括被拒绝的**；记录含质量快照、configuredMode、effectiveMode、分数、阈值回显、`livenessChecked=false`、`latencyMs`、`createdAt` 等契约字段。
 - 建档质量失败（accepted:false）**不保存 enrollment**；核验质量失败要保存核验记录（两者语义不同）。
 - 阈值约束（每次 PUT 合并后校验）：mode 为三个枚举之一；每一对 `0 ≤ review ≤ accept ≤ 1`（1:1 与 1:N 各自一对）；margin 满足 `0 < margin ≤ 1`。
-- 版本有三类，不可混为一谈：`config.version`（配置代际，PUT 成功自增）、`quality.policyVersion`（质量策略版本，例如 `quality-v1`）、`modelVersion`（特征模型标识，例如 `yunet-2023mar+sface-2021dec`）。只有同 `modelVersion` 的特征才可比较。
+- 版本有三类，不可混为一谈：`config.version`（配置代际，PUT 成功自增）、`quality.policyVersion`（质量策略版本：OFIQ 默认 `ofiq-1.0.3-policy-v1`，heuristic 为 `quality-v1`）、`modelVersion`（特征模型标识，例如 `yunet-2023mar+sface-2021dec`）。只有同 `modelVersion` 的特征才可比较。
 - 一致性设计：同一进程内，状态修改（尤其“重查资格 → PASS → entriesUsed+1 → 写记录”）必须串行化/原子提交，避免并发重复消耗次数；持久化失败不能对外返回 PASS **[设计约束，实现需验证]**。
 
 ## 3. 核心时序（Mermaid sequenceDiagram）
@@ -637,7 +639,7 @@ flowchart LR
 2. **无传输安全**：原生是明文 HTTP，没有 TLS、mTLS、证书/签名校验，也没有 CSRF/CORS 安全策略约定；只适合回环/隔离演示，不能直接暴露给不可信网络。
 3. **票务信任是空的**：ticketCode 是调用方可传的任意字符串；建档时的 `validFrom`/`validTo`/`maxEntries` 也由调用方指定或取默认。没有发票方签名、没有外部票务校验；一个能调用 API 的人可以编造票号并设很长的有效期/很大的次数。唯一性约束只防同一票号重复 ACTIVE。
 4. **没有活体/实名/人证一致**：`livenessChecked` 永远 false；照片、屏幕翻拍、面具等呈现攻击没有防护；建档照片是不是本人也未验证。UI 的“不能用于真实放行”只是警示，不是安全控制。
-5. **生物特征数据的保护不足**：`data/state.json` 是本地明文，含 embedding、票号、质量快照与核验记录；没有加密、密钥管理（KMS）、字段脱敏或访问审计。`04-data-model.md` 要求上传/抓拍原图只在请求内存中、不写入 state.json、日志或临时文件（实现是否遵守需核对，§10.3）；即使不存原图，embedding 仍是敏感生物特征信息。`DELETE` 是 `REVOKED`，**不是删除**：embedding 与历史仍在文件里，没有物理删除/留存到期清理/被遗忘权流程。`consent=true` 只是布尔请求字段，没有可靠同意凭证、告知文本版本审计或撤回流程（`consentVersion` 只是默认/入参）。
+5. **生物特征数据的保护不足**：`data/state.json` 是本地明文，含 embedding、票号、质量快照与核验记录；没有加密、密钥管理（KMS）、字段脱敏或访问审计。`04-data-model.md` 要求上传/抓拍原图只在请求内存中、不写入 state.json、日志或临时文件（默认 OFIQ provider 的请求内临时文件例外见 [10](10-ofiq-integration.md) §8；实现是否遵守需核对，§10.3）；即使不存原图，embedding 仍是敏感生物特征信息。`DELETE` 是 `REVOKED`，**不是删除**：embedding 与历史仍在文件里，没有物理删除/留存到期清理/被遗忘权流程。`consent=true` 只是布尔请求字段，没有可靠同意凭证、告知文本版本审计或撤回流程（`consentVersion` 只是默认/入参）。
 6. **审计不防篡改**：审计与业务数据在同一 JSON 文件里，本机可编辑；没有签名、哈希链、WORM 或外部留存；没有认证操作者、没有结构化 before/after。它只覆盖配置修改；不覆盖读取、导出、建档/吊销。
 7. **可被滥用/打满**：没有认证、限流、并发限制、排队或超时策略；`application.yml` 设置了 multipart 单文件 10MB、整请求 12MB 的上限（Lead 2026-12-23 裁决，见 API 规范 [A-13]；超限按 400），且不限定格式（按能否解码）。原生图片解码/模型推理直接处理不可信上传，存在资源耗尽与解析器攻击面。OpenCV native 库与模型来自本地文件，未规定供应链哈希/签名校验。
 8. **输入与错误处理**：契约要求未知异常不向客户端泄露堆栈（必须遵守）；日志中如何避免 PII 没有规定。`IMAGE_UNREADABLE` 等边界行为二义（§7.3）也可能被用来制造不一致审计。
@@ -648,12 +650,14 @@ flowchart LR
 - 演示期只绑回环或隔离网段，加上防火墙；绝不在接真实闸机的网络上运行；材料里显著标明“不能用于真实放行”。
 - 在进入任何真实游客场景前至少需要：认证授权 + TLS、票务权威校验与核销、活体 PAD、加密与权限化存储、可验证审计、留存/删除与同意管理、限流/上传限制、备份恢复与幂等设计。这些均为 **[设计]**，v0.1 未实现；更完整的合规分析见 `docs/05-privacy-compliance.md`，本文不构成合规结论。
 
-## 9. 未来集成点（均为设计，v0.1 未实现）
+## 9. 未来集成点与 OFIQ 接入
+
+> 2026-12-23：OFIQ 1.0.3 已接入为默认质量 provider（§9.2）；以下其他方向仍为设计、未实现。
 
 | 方向 | v0.1 现状 | 建议的接入点 | 迁就与重标定 |
 |---|---|---|---|
 | 真实票务 | ticketCode 由调用方传入；有效期/次数可入参；无外部核销 | TicketAuthority 端口：建档校验归属与资格，核验前查票，PASS 时原子核销 | 外部核销是 PASS 的组成部分；失败不开闸；令牌化票号 |
-| OFIQ 质量评估 | OpenCV 启发式质量，展示分 0..100，非 OFIQ/ISO 29794-5 | 可替换的 QualityAssessor 端口，按 ENROLLMENT/CAPTURE 两策略出 OFIQ 度量 | 独立于匹配分与活体；阈值与 policyVersion 重新标定 |
+| OFIQ 质量评估 | **2026-12-23 已接入**为默认 `app.quality.provider=ofiq`：旧启发式 hard gate + OFIQ 1.0.3（子进程 + CSV） | `QualityService` → `OfiqClient` → `OfiqQualityGate` 合并 `score`/`issues`/`ofiq` | 独立于匹配分与活体；阈值未标定；详见 [10](10-ofiq-integration.md) |
 | SmartJavaAI | OpenCV Java（YuNet + SFace）经 FaceEngine 接口 | 新的 FaceEngine 适配器：同输入/输出语义，给对齐的 metrics 与 embedding | 特征空间变了必须重新建档/分版本；阈值重新标定 |
 | 活体检测 | 无；`livenessChecked` 永远 false | 闸机抓拍后的 LivenessDetector 端口，在比对前判定 | 失败要拒/人工并新增 reasonCode；契约扩展；需硬件/攻击测试 |
 
@@ -664,11 +668,11 @@ flowchart LR
 - 本地 `entriesUsed` 应由权威计数取代或变成缓存；同时处理并发闸机、人工通道、退票与撤销；为请求加 `idempotencyKey`/使用 `recordId` 关联外部核销，便于重试与对账。所有外部调用要有超时、错误映射、审计与关联 ID。
 - 真实票务到位后，「未建档」与「票无效/已退」的区分更细，需新增/映射 reasonCode（例如票不存在、已退款、次数已用尽但本地未建档等），并更新用户提示与人工流程。
 
-### 9.2 OFIQ 质量评估
+### 9.2 OFIQ 质量评估（2026-12-23 已接入）
 
-- 现状：QualityEvaluator 用亮度均值、对比度标准差、Laplacian 方差、人脸框/置信度等启发式度量，`score` 是展示分，`policyVersion` 如 `quality-v1`；契约明确不是 OFIQ，也不是 ISO/IEC 29794-5 合规评价。
-- 接入点：保留 `QualityEvaluator` 作为业务适配层，在其后替换/增加 OFIQ 评估器，输出每个质量维度的标准化度量（并保留 `issues[].code` 与中文提示供 UI），统一到 `QualityResult`。OFIQ 的结果用于**图像质量**，不是身份匹配分，不是活体结果。
-- 必须：OFIQ 版本/配置版本写入 `quality.policyVersion`（或新增字段）；对 ENROLLMENT/CAPTURE 两套阈值分别重新标定；用景区终端采集的样图评估分布与公平性；旧 `quality-v1` 分数不能与 OFIQ 分数混比；合同与 API 需要明确新增字段及兼容策略。阈值仍要集中配置与版本化。
+- 现状：默认 `app.quality.provider=ofiq`。`QualityService` 先跑旧启发式 hard gate（旧阈值与 11 个旧 issue 全部保留），再调 `OfiqClient.analyze(bytes)` 运行 `OFIQSampleApp.exe` 并解析 CSV，`OfiqQualityGate.merge(...)` 追加 4 个 `OFIQ_*` issue（UQS 50/40、IED 50/30、SFP<100、任一 scalar 无效→`OFIQ_NOT_ASSESSABLE`）。`passed = heuristic.passed && OFIQ issues empty`；UQS 合法时 `score=UQS.scalar`；`policyVersion=ofiq-1.0.3-policy-v1`；`metrics` 仍为旧 9 字段；`quality.ofiq` 可选。`--app.quality.provider=heuristic` 可切回 `quality-v1`。详见 [10](10-ofiq-integration.md)。
+- 接入边界：`ofiq/OfiqClient.java` 只负责运行子进程与 CSV 解析（失败抛 `OfiqException` → 500 `INTERNAL_ERROR`、不写记录、不静默回退）；`ofiq/OfiqQualityGate.java` 只做合并；`QualityService` 是业务适配层。OFIQ 结果用于**图像质量**，不是身份匹配分，不是活体结果。
+- 仍必须：对 ENROLLMENT/CAPTURE 两套阈值分别用现场数据标定；用景区终端采集的样图评估分布与公平性；旧 `quality-v1` 分数不能与 OFIQ 分数混比；阈值集中配置与版本化；临时文件合规（[10](10-ofiq-integration.md) §8）。
 
 ### 9.3 SmartJavaAI
 
@@ -690,7 +694,7 @@ flowchart LR
 
 ## 10. 原型已实现 vs 设计但未实现（实现边界）
 
-### 10.1 原型 v0.1 已实现（截至 10:05 的代码快照与测试报告）
+### 10.1 原型 v0.1 已实现（截至 10:05 快照 + 2026-12-23 OFIQ 接入）
 
 状态用词：“已实现”只表示在契约和 §10.3 的代码/测试报告快照中可找到对应实现；最终验收仍以 Lead 的验收记录为准。未来方案写“设计但未实现”。本文的框图/时序图不作为运行证据。
 
@@ -698,7 +702,8 @@ flowchart LR
 |---|---|---|
 | Spring Boot 3.5.16 / Java 21 单进程服务；静态 UI 同源托管；默认端口 8080；`/api/health` | 已实现（代码/报告快照） | §5.1、§7 |
 | `POST/GET/DELETE /api/enrollments`：consent 校验、默认值、质量门禁、ACTIVE 票号唯一、DELETE 置 REVOKED、列表不含 embedding | 已实现（代码/报告快照） | §4.3、§5.2 |
-| 两种质量策略 + 启发式指标 + quality issue codes + `quality-v1`；阈值在 `app.quality.*` 且可环境变量覆盖（数值由实现与文档确定，本文不编造） | 已实现（代码/报告快照） | §6 |
+| heuristic provider（`quality-v1`）的两种质量策略 + 启发式指标 + 11 个 issue code；阈值在 `app.quality.*`，可环境变量覆盖 | 已实现（代码/报告快照）；仅 `provider=heuristic` 时作为完整门禁 | §6 |
+| OFIQ 1.0.3 默认 provider：旧启发式 hard gate + OFIQ UQS/IED/SFP 检查、4 个 `OFIQ_*` issue、`quality.ofiq`、子进程 CSV 解析、失败 500 不回退 | 已实现（代码/测试，2026-12-23；[10](10-ofiq-integration.md)） | §6 |
 | FaceEngine：OpenCV Java、YuNet + SFace ONNX（128 维 embedding）、模型版本；接口/分析记录已在源码 | 已实现（代码/报告快照） | §6、§7；当前 `face/FaceEngine.java` 等 |
 | `POST /api/verifications`：质量门禁 → 模式解析（ONE_TO_ONE / ONE_TO_N / AUTO）→ 阈值与 margin → PASS / REJECT / MANUAL_REVIEW；每次记录；仅 PASS 计数 | 已实现（代码/报告快照） | §4.1、§4.2、§5.3 |
 | 配置：GET/PUT mode 与五个阈值、约束校验、成功 version+1、CONFIG_UPDATED 审计；GET audit | 已实现（代码/报告快照） | §5.4 |
@@ -709,7 +714,7 @@ flowchart LR
 ### 10.2 明确未实现（设计或未来）
 
 - 真实活体检测/防伪、本人身份/实名核验、`livenessChecked=true` 的任何路径；真实票务接入与核销、退款、跨通道共享次数。
-- OFIQ / ISO 29794-5 质量评估、SmartJavaAI 替换、任何已标定的现场阈值/性能数字。
+- SmartJavaAI 替换、任何已标定的现场阈值/性能数字；OFIQ 的常驻 worker/JNI 降延迟、可选 EyesVisible/FaceOcclusionPrevention 门限（S2）尚未实现。OFIQ 1.0.3 已接入（§9.2），但不等同于 ISO/IEC 29794-5 认证。
 - 生产认证/鉴权、TLS、多租户、限流、审计防篡改/不可抵赖、加密存储、留存删除/撤回同意流程。
 - 集群/高可用、数据库/向量库、ANN、分片、云边同步、离线核验、配额租约、幂等键/请求去重、次数撤销/补偿、人工复核工作台、闸机开闸控制适配器。
 - 所有标注 **[设计]** 或 **[待确认]** 的条目、以及在 §7.4/§8.2 中列出的原型缺口。
@@ -720,7 +725,7 @@ flowchart LR
 - **构建/运行基础**：`pom.xml` 为 Java 21、Spring Boot 3.5.16、OpenCV / JavaCPP / OpenBLAS（`windows-x86_64` native 分类器），没有 `spring-security` 依赖；`scripts/` 有 fetch-models.mjs、build.cmd、run.cmd；`application.yml` 有 `app.quality.*`、`app.state-file=./data/state.json`、multipart 单文件 10MB / 整请求 12MB。
 - **已见实现代码**（按源码存在性确认）：`web/` 有 EnrollmentController、VerificationController、AdminController、HealthController、GlobalExceptionHandler 等；`service/` 有 EnrollmentService、VerificationService、DecisionEngine、QualityService、ConfigService、EnrollmentLookup；`store/StateStore`；`face/` 有 FaceEngine、OpenCvFaceEngine（YuNet + SFace，128 维，内部对 analyze/close 串行化）与 FaceAnalysis；`config/`、`model/` 及 `ScenicFaceGateApplication`。`src/main/resources/static/` 的 index.html、styles.css、app.js 和 `application.yml` 已落盘，UI 中可见“活体检测未接入 / 不可用于真实放行”的提示。
 - **读源码确认的关键行为**：`VerificationService.verify` 在 `StateStore.transaction` 内串联质量判断、模式解析、1:1 / 1:N 判定、PASS 的 `entriesUsed+1` 与 VerificationRecord，再 `save()`；`StateStore` 用对象 monitor 串行读取/事务，先深拷贝、失败回滚，写同目录临时文件 + `FileChannel.force(true)` + `ATOMIC_MOVE`（不支持时退回 `REPLACE_EXISTING`）。`DecisionEngine` 是纯函数（AUTO 在 trim 后判 ticketCode 是否为空）；`ConfigService` 合并后校验、`version+1`、`updatedBy=admin`、写 CONFIG_UPDATED 审计；`EnrollmentService` 按 A-10 顺序（同意 → 参数 → 质量 → 409）并执行 Lead 裁决的 maxEntries 1..100。代码采用 A-1（IMAGE_UNREADABLE 走质量失败 200 并记录）、A-2（质量失败仍解析 effectiveMode 并回填阈值）、A-3（候选 ID 口径）、A-9（trim）、A-11（1:N 同分按 createdAt、enrollmentId 排序），与 `03-api-spec.md` 的对应选择一致。
-- **测试证据**：`src/test` 下有 6 个测试类（DecisionEngineTest、OpenCvFaceEngineTest、GateApiMockMvcTest、GateFlowServiceTest、QualityServiceTest、ScenicFaceGateApplicationTests）及辅助类；本快照的 `target/surefire-reports` 显示共 58 个用例，Failures 0、Errors 0、Skipped 0。这里只是读取报告快照，不是本文独立复跑；最终验收以 Lead 的记录为准。
+- **测试证据（旧快照）**：`src/test` 下有 6 个测试类（DecisionEngineTest、OpenCvFaceEngineTest、GateApiMockMvcTest、GateFlowServiceTest、QualityServiceTest、ScenicFaceGateApplicationTests）及辅助类；本快照的 `target/surefire-reports` 显示共 58 个用例，Failures 0、Errors 0、Skipped 0。这里只是读取报告快照，不是本文独立复跑；最终验收以 Lead 的记录为准。**2026-12-23 OFIQ 接入后的最新 Lead 记录：默认 81 run / 0 fail / 1 skipped（integration 跳过）；`OFIQ_INTEGRATION=true` 为 81 / 0 / 0，约 44 s；见 [10](10-ofiq-integration.md) §9。**
 - 本文件 9 个 Mermaid 代码块已用 Mermaid 11 解析器逐个解析（9/9 通过）；只是语法检查，不是运行证据。
 
 ### 10.4 契约未明点与实现选型（建议 Lead 在契约/验收中固化）

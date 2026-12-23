@@ -6,10 +6,15 @@ import com.scenicface.gate.model.QualityIssue;
 import com.scenicface.gate.model.QualityMetrics;
 import com.scenicface.gate.model.QualityReport;
 import com.scenicface.gate.model.QualityStage;
+import com.scenicface.gate.ofiq.OfiqClient;
+import com.scenicface.gate.ofiq.OfiqQualityGate;
+import com.scenicface.gate.ofiq.OfiqResult;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -56,20 +61,47 @@ public class QualityService {
             Map.entry(ISSUE_BLURRY, 20)
     );
 
+    public static final String PROVIDER_HEURISTIC = "heuristic";
+    public static final String PROVIDER_OFIQ = "ofiq";
+
     private final QualityPolicy enrollmentPolicy;
     private final QualityPolicy capturePolicy;
+    private final String provider;
+    private final OfiqClient ofiqClient;
+    private final OfiqQualityGate ofiqGate;
 
+    /** Unit-test friendly constructor: uses the legacy heuristic provider by default. */
     public QualityService(QualityProperties properties) {
+        this(properties, new OfiqClient(properties));
+    }
+
+    @Autowired
+    public QualityService(QualityProperties properties, OfiqClient ofiqClient) {
         String version = properties.getPolicyVersion();
         this.enrollmentPolicy = QualityPolicy.from(QualityStage.ENROLLMENT, version, properties.getEnrollment());
         this.capturePolicy = QualityPolicy.from(QualityStage.CAPTURE, version, properties.getCapture());
+        this.provider = normalizeProvider(properties.getProvider());
+        this.ofiqClient = ofiqClient;
+        this.ofiqGate = new OfiqQualityGate(properties.getOfiq());
+    }
+
+    /** Normalized active quality provider: "heuristic" or "ofiq". */
+    public String getProvider() {
+        return provider;
+    }
+
+    public boolean isOfiqProvider() {
+        return PROVIDER_OFIQ.equals(provider);
     }
 
     public QualityPolicy policyFor(QualityStage stage) {
         return stage == QualityStage.ENROLLMENT ? enrollmentPolicy : capturePolicy;
     }
 
-    /** Quality gate for a successfully analyzed image. */
+    /**
+     * Heuristic quality gate (quality-v1) for a successfully analyzed image. This legacy entry
+     * point always runs the heuristic policy, even when OFIQ is the configured provider.
+     */
     public QualityReport assess(FaceAnalysis analysis, QualityStage stage) {
         if (analysis == null) {
             throw new IllegalArgumentException("FaceAnalysis must not be null");
@@ -140,8 +172,31 @@ public class QualityService {
     }
 
     /**
+     * Quality gate for a successfully analyzed image, with the raw bytes available for OFIQ.
+     *
+     * <p>When the provider is {@code heuristic}, this is exactly the legacy heuristic report.
+     * When it is {@code ofiq}, the heuristic report is computed first as a hard gate, then
+     * OFIQSampleApp is run on the uploaded bytes and the two results are merged by
+     * {@link OfiqQualityGate}. An OFIQ integration problem raises OfiqException (HTTP 500);
+     * it never silently falls back to the heuristic report.</p>
+     */
+    public QualityReport assess(byte[] imageBytes, FaceAnalysis analysis, QualityStage stage) {
+        QualityReport heuristic = assess(analysis, stage);
+        if (!isOfiqProvider()) {
+            return heuristic;
+        }
+        if (ofiqClient == null) {
+            throw new IllegalStateException("OFIQ provider selected but no OfiqClient is configured");
+        }
+        OfiqResult ofiq = ofiqClient.analyze(imageBytes);
+        return ofiqGate.merge(heuristic, analysis, ofiq, stage);
+    }
+
+    /**
      * Quality report for an image the engine could not decode (FaceEngineException
      * IMAGE_UNREADABLE). All metrics are null; the single issue is IMAGE_UNREADABLE.
+     * OFIQ is never invoked for an unreadable image, but policyVersion follows the active
+     * provider (ofiq-1.0.3-policy-v1 when OFIQ is selected, quality-v1 otherwise).
      */
     public QualityReport assessUnreadable(QualityStage stage) {
         QualityPolicy p = policyFor(stage);
@@ -149,10 +204,25 @@ public class QualityService {
                 false,
                 null,
                 stage,
-                p.policyVersion(),
+                reportPolicyVersion(p),
                 List.of(new QualityIssue(ISSUE_IMAGE_UNREADABLE, "图片无法读取或已损坏，请重新上传 JPG/PNG 照片")),
                 new QualityMetrics(null, null, null, null, null, null, null, null, null)
         );
+    }
+
+    private String reportPolicyVersion(QualityPolicy heuristicPolicy) {
+        return isOfiqProvider() ? ofiqGate.policyVersion() : heuristicPolicy.policyVersion();
+    }
+
+    private static String normalizeProvider(String raw) {
+        String value = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        if (value.isEmpty() || PROVIDER_HEURISTIC.equals(value)) {
+            return PROVIDER_HEURISTIC;
+        }
+        if (PROVIDER_OFIQ.equals(value)) {
+            return PROVIDER_OFIQ;
+        }
+        throw new IllegalArgumentException("不支持的质量 provider: " + raw + "（应为 heuristic 或 ofiq）");
     }
 
     private static Double scoreOf(List<QualityIssue> issues) {

@@ -2,6 +2,8 @@
 
 > 依据：`docs/00-scope-and-contract.md`；接口语义见 `docs/03-api-spec.md`，机器可读接口见 `docs/openapi-v0.1.yaml`。
 > 本文档描述原型在 `./data/state.json` 中保存的逻辑实体、字段、派生状态与敏感数据建议，不改变契约定义的 API 字段。
+>
+> **2026-12-23 OFIQ amendment**：默认质量 provider=`ofiq`（旧启发式 hard gate + OFIQ 1.0.3）。`QualitySnapshot` 新增可选 `ofiq`；`score`/`policyVersion`/issue 枚举按 provider 区分；原图临时文件例外见 §6.4。详见 [10](10-ofiq-integration.md)。
 
 ## 1. 总则
 
@@ -11,7 +13,7 @@
 - **ID**：主键是服务端生成的不透明字符串。前缀固定：`enr_`、`ver_`、`aud_`；建议后缀使用 UUID/ULID 等唯一值。客户端不得解析前缀后的结构。
 - **枚举**：取值必须与契约和 `docs/03-api-spec.md` §2 完全一致，不得新增；状态枚举除外另行说明。
 - **时间**：保存带 `Z` 的 UTC Instant；比较用解析后的时刻，不用字符串比较。契约的“边界含等号”：`validFrom <= now <= validTo` 为有效时间。
-- **不存原图**：任何实体的任何字段都不得保存上传 / 抓拍图片的原始字节、base64、缩略图、人脸裁剪图。详见 §6。
+- **不存原图**：任何实体的任何字段都不得保存上传 / 抓拍图片的原始字节、base64、缩略图、人脸裁剪图。详见 §6（OFIQ provider 的请求内临时文件例外见 §6.4）。
 - **数字**：embedding 用 128 维 float32 语义；其余分数/阈值用 JSON number。API 数值精度不做额外规定，内部判定使用全精度。
 
 ## 2. 实体关系（逻辑）
@@ -38,11 +40,12 @@ erDiagram
 | 字段 | 类型 | 可空 | 默认值 | 约束 / 说明 |
 |---|---|---|---|---|
 | `passed` | boolean | 否 | — | 质量门禁结论；通过时为 true |
-| `score` | number | 是 | — | 0..100 的启发式展示分，不是 OFIQ；只有无法评分（如不可读图片按 A-1 走 200）时可为 null |
+| `score` | number | 是 | — | 默认 OFIQ provider：`UnifiedQualityScore.scalar`（0..100 越高越好，不是概率；无效时 null）；heuristic provider：旧 `quality-v1` 0..100 启发式展示分。仅无法评分（如不可读按 A-1 走 200）时可为 null |
 | `stage` | QualityStage | 否 | — | `ENROLLMENT`（建档）或 `CAPTURE`（核验） |
-| `policyVersion` | string | 否 | — | 例如 `quality-v1`；表示本次使用的策略版本 |
+| `policyVersion` | string | 否 | — | 默认 OFIQ：`ofiq-1.0.3-policy-v1`；heuristic：`quality-v1`；表示本次使用的策略版本 |
 | `issues` | QualityIssue[] | 否 | `[]` | 通过时为空数组；失败时至少一项 |
 | `metrics` | QualityMetrics | 否 | — | 质量度量快照，见 3.3 |
+| `ofiq` | OfiqDetails | 是 | null | 仅 OFIQ provider 成功评估时出现；heuristic / `IMAGE_UNREADABLE` 时为 null（序列化省略）；见 §3.5 |
 
 持久化约束：`quality.passed == false` 时 `issues` 非空；`quality.passed == true` 时 `issues` 为空。被保存为 Enrollment 的 `quality.stage` 必须是 `ENROLLMENT` 且 `passed == true`（质量不通过不建 Enrollment）；`VerificationRecord.quality.stage` 必须是 `CAPTURE`。QualitySnapshot 写入后不可变。
 
@@ -74,7 +77,7 @@ erDiagram
 | 枚举 | 取值（必须完全一致） |
 |---|---|
 | `QualityStage` | `ENROLLMENT`、`CAPTURE` |
-| `QualityIssueCode` | `IMAGE_UNREADABLE`、`IMAGE_TOO_SMALL`、`NO_FACE`、`MULTIPLE_FACES`、`FACE_TOO_SMALL`、`FACE_TOO_LARGE`、`LOW_FACE_CONFIDENCE`、`TOO_DARK`、`TOO_BRIGHT`、`LOW_CONTRAST`、`BLURRY` |
+| `QualityIssueCode` | `IMAGE_UNREADABLE`、`IMAGE_TOO_SMALL`、`NO_FACE`、`MULTIPLE_FACES`、`FACE_TOO_SMALL`、`FACE_TOO_LARGE`、`LOW_FACE_CONFIDENCE`、`TOO_DARK`、`TOO_BRIGHT`、`LOW_CONTRAST`、`BLURRY`、`OFIQ_LOW_UNIFIED_QUALITY_SCORE`、`OFIQ_LOW_INTER_EYE_DISTANCE`、`OFIQ_SINGLE_FACE_PRESENT_FAILED`、`OFIQ_NOT_ASSESSABLE` |
 | `Mode` | `ONE_TO_ONE`、`ONE_TO_N`、`AUTO` |
 | `Decision` | `PASS`、`REJECT`、`MANUAL_REVIEW` |
 | `ReasonCode` | `MATCH`、`REVIEW_BAND`、`MARGIN_TOO_SMALL`、`NO_MATCH`、`QUALITY_REJECTED`、`TICKET_REQUIRED`、`TICKET_NOT_ENROLLED`、`TICKET_NOT_YET_VALID`、`TICKET_EXPIRED`、`TICKET_EXHAUSTED` |
@@ -82,6 +85,21 @@ erDiagram
 | `AuditAction` | `CONFIG_UPDATED` |
 
 `QualityIssueCode` 的触发含义见 `docs/03-api-spec.md` §2.5；`ReasonCode` 与 `decision` 的对应及触发条件见同文档 §2.3。
+
+### 3.5 `OfiqDetails`（`quality.ofiq`，可选）
+
+仅 OFIQ provider 实际评估图像时出现；heuristic provider 与 `IMAGE_UNREADABLE` 时为 null / 序列化省略（`@JsonInclude(NON_NULL)`）。它随 `Enrollment.quality` / `VerificationRecord.quality` 的完整快照保存。
+
+| 字段 | 类型 | 可空 | 说明 |
+|---|---|---|---|
+| `libraryVersion` | string | 否 | 从 OFIQSampleApp 日志解析的库版本（当前 1.0.3）；缺失时 fallback `1.0.3` |
+| `version` | string | 否 | `libraryVersion` 的同值别名，两个键都序列化 |
+| `unifiedQualityScore` | number | 是 | UQS.scalar；无效 / -1 时 null |
+| `componentScores` | object<string,number> | 否 | 28 个 measure 的 scalar，以 measure 名为键（含 `UnifiedQualityScore`）；-1 = FailureToAssess |
+| `assessmentTimeMs` | integer | 否 | CSV `assessment_time_in_ms`（取整）；不是接口 latency |
+| `failed` | string[] | 否 | scalar 无效的 measure 名；正常 `[]` |
+
+约束：`componentScores` 的值可为 -1（无效），客户端不得当合法质量分；没有 raw / configSha256 / errors 字段。OFIQ provider 下旧启发式 issue 仍会与 4 个 `OFIQ_*` issue 一起出现在 `issues`。字段与示例见 [10](10-ofiq-integration.md)。
 
 ## 4. 实体字段表
 
@@ -333,7 +351,7 @@ else:                                 VALID       # 有效票池成员
 
 ### 6.4 原图禁止落盘（硬约束）
 
-- `POST /api/enrollments` 与 `POST /api/verifications` 的 `image` 字节只允许存在于单次请求处理的内存中；**不得**写入 `state.json`、日志、审计、错误响应、临时目录或任何持久层。
+- `POST /api/enrollments` 与 `POST /api/verifications` 的 `image` 字节不得写入 `state.json`、日志、审计、错误响应或任何持久层。**唯一例外（2026-12-23 OFIQ 接入）**：默认 OFIQ provider 需要调用官方 `OFIQSampleApp.exe`，会把本次请求的 image 写入 `java.io.tmpdir/scenic-ofiq-*/upload.<ext>`（同目录还有 CSV、log），并在调用结束（含异常/超时）的 `finally` 中递归删除，属请求内临时处理副本、不是持久化；须限制 tmp 权限、处理崩溃残留并可抽检。详见 [10](10-ofiq-integration.md) §8。
 - 不保存原图的 base64、data URL、缩略图、人脸裁剪、旋转校正后的图片或质量调试图。
 - 不要记录 multipart 原文或把异常带栈的请求体写日志（500 只回 `INTERNAL_ERROR`，不泄露内部细节）。
 - multipart 大小上限：单文件 10 MB、整个请求 12 MB；超限请求不进入解码或质量流程，也不写入 state.json。
@@ -343,8 +361,8 @@ else:                                 VALID       # 有效票池成员
 ### 6.5 定位与已知限制
 
 - v0.1 **无鉴权**、无 TLS 强制、单实例、本地 JSON、默认明文，只是本地演示原型；不可直接当生产方案。
-- `livenessChecked` 永远 `false`；质量评估为启发式占位（非 OFIQ / ISO 29794-5）；阈值未用现场数据标定。
-- 不存原图是模型层面的硬要求；`quality.metrics` 与 `score` 是派生数值，仍应按敏感数据保护，不写入公共日志。
+- `livenessChecked` 永远 `false`；默认质量门禁 = 旧启发式 hard gate + OFIQ 1.0.3（可切回 heuristic provider）；阈值未用现场数据标定；OFIQ 接入不等于 ISO/IEC 29794-5 认证。
+- 除 §6.4 的 OFIQ 临时副本外，不存原图是模型层面的硬要求；`quality.metrics`、`score` 与 `ofiq` 是派生数值，仍应按敏感数据保护，不写入公共日志。
 - 若要实现“撤回同意后彻底删除”“数据保留期限”“访问审计”等，需要另行设计数据保留 / 擦除接口，不在 v0.1 范围内。
 
 ## 7. API 投影速查

@@ -10,9 +10,20 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "app.quality")
 public class QualityProperties {
 
+    /** Quality provider: "heuristic" (quality-v1) or "ofiq" (OFIQ 1.0.3 + heuristic hard gate). */
+    private String provider = "heuristic";
     private String policyVersion = "quality-v1";
     private Policy enrollment = Policy.enrollmentDefaults();
     private Policy capture = Policy.captureDefaults();
+    private Ofiq ofiq = new Ofiq();
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public void setProvider(String provider) {
+        this.provider = provider;
+    }
 
     public String getPolicyVersion() {
         return policyVersion;
@@ -36,6 +47,14 @@ public class QualityProperties {
 
     public void setCapture(Policy capture) {
         this.capture = capture;
+    }
+
+    public Ofiq getOfiq() {
+        return ofiq;
+    }
+
+    public void setOfiq(Ofiq ofiq) {
+        this.ofiq = ofiq;
     }
 
     /** One quality policy (a set of thresholds) for a single stage. */
@@ -182,6 +201,78 @@ public class QualityProperties {
 
         public void setMinSharpnessLaplacianVar(double minSharpnessLaplacianVar) {
             this.minSharpnessLaplacianVar = minSharpnessLaplacianVar;
+        }
+    }
+
+    /**
+     * OFIQ 1.0.3 integration settings (app.quality.ofiq.*). All thresholds are initial
+     * placeholders until field data is available; scalars are OFIQ 0..100 scores
+     * (higher is better, -1 means FailureToAssess).
+     */
+    public static class Ofiq {
+
+        private String home = "./ofiq";
+        private long timeoutMs = 120000L;
+        private String policyVersion = "ofiq-1.0.3-policy-v1";
+        private double enrollmentMinUnifiedScore = 50.0;
+        private double captureMinUnifiedScore = 40.0;
+        private double enrollmentMinInterEyeDistance = 50.0;
+        private double captureMinInterEyeDistance = 30.0;
+
+        public String getHome() {
+            return home;
+        }
+
+        public void setHome(String home) {
+            this.home = home;
+        }
+
+        public long getTimeoutMs() {
+            return timeoutMs;
+        }
+
+        public void setTimeoutMs(long timeoutMs) {
+            this.timeoutMs = timeoutMs;
+        }
+
+        public String getPolicyVersion() {
+            return policyVersion;
+        }
+
+        public void setPolicyVersion(String policyVersion) {
+            this.policyVersion = policyVersion;
+        }
+
+        public double getEnrollmentMinUnifiedScore() {
+            return enrollmentMinUnifiedScore;
+        }
+
+        public void setEnrollmentMinUnifiedScore(double enrollmentMinUnifiedScore) {
+            this.enrollmentMinUnifiedScore = enrollmentMinUnifiedScore;
+        }
+
+        public double getCaptureMinUnifiedScore() {
+            return captureMinUnifiedScore;
+        }
+
+        public void setCaptureMinUnifiedScore(double captureMinUnifiedScore) {
+            this.captureMinUnifiedScore = captureMinUnifiedScore;
+        }
+
+        public double getEnrollmentMinInterEyeDistance() {
+            return enrollmentMinInterEyeDistance;
+        }
+
+        public void setEnrollmentMinInterEyeDistance(double enrollmentMinInterEyeDistance) {
+            this.enrollmentMinInterEyeDistance = enrollmentMinInterEyeDistance;
+        }
+
+        public double getCaptureMinInterEyeDistance() {
+            return captureMinInterEyeDistance;
+        }
+
+        public void setCaptureMinInterEyeDistance(double captureMinInterEyeDistance) {
+            this.captureMinInterEyeDistance = captureMinInterEyeDistance;
         }
     }
 }

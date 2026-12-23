@@ -3,6 +3,8 @@
 > 状态：由 `docs/00-scope-and-contract.md`（下称“契约”）展开的实现级规范，2026-12-23。
 > 唯一上位约束是契约；本文档不新增端点或业务能力，不改变契约的字段、枚举、错误码与决策规则。
 > 机器可读版本：`docs/openapi-v0.1.yaml`（OpenAPI 3.1）。数据存储见 `docs/04-data-model.md`。
+>
+> **2026-12-23 OFIQ amendment**：运行时默认 `app.quality.provider=ofiq` = 旧启发式 hard gate + OFIQ 1.0.3。下文带 `quality-v1` 的示例是 heuristic provider 的旧形态；默认 OFIQ 时 `quality.policyVersion=ofiq-1.0.3-policy-v1`、`quality.score=UnifiedQualityScore.scalar`，并可能带可选 `quality.ofiq`。新增 4 个 `OFIQ_*` issue code。字段、阈值、切换见 §3.1.3 与 [10](10-ofiq-integration.md)。
 
 ## 1. 定位与通用约定
 
@@ -109,7 +111,7 @@ API 本身不包含闸机控制端点；“只有 PASS 才能开闸；MANUAL_REV
 
 ### 2.5 QualityIssueCode
 
-`quality.issues[]` 每项有一个 `code` 和中文 `message`。下表是契约列出的全部 issue code 及触发含义；阈值集中放在 `application.yml` 的 `app.quality.*`（可以由环境变量覆盖），ENROLLMENT 与 CAPTURE 各一套，具体数值由 vision agent 校准后在 README/质量文档写明，**不属于本 API 的字段**。
+`quality.issues[]` 每项有一个 `code` 和中文 `message`。下表是全部 issue code 及触发含义；阈值集中放在 `application.yml` 的 `app.quality.*`（可由环境变量覆盖），ENROLLMENT 与 CAPTURE 各一套，**不属于本 API 的字段**。默认 `provider=ofiq` 下旧启发式 issue 仍全部保留，并额外追加 4 个 `OFIQ_*` issue（[10](10-ofiq-integration.md) §2）。
 
 | code | 触发条件（按质量策略阈值） |
 |---|---|
@@ -124,10 +126,14 @@ API 本身不包含闸机控制端点；“只有 PASS 才能开闸；MANUAL_REV
 | `TOO_BRIGHT` | 平均亮度 `brightnessMean` 大于策略上限 |
 | `LOW_CONTRAST` | 对比度 `contrastStd` 小于策略下限 |
 | `BLURRY` | 清晰度 `sharpnessLaplacianVar` 小于策略下限 |
+| `OFIQ_LOW_UNIFIED_QUALITY_SCORE` | OFIQ provider：UnifiedQualityScore.scalar 小于本 stage 下限（初始 ENROLLMENT 50 / CAPTURE 40） |
+| `OFIQ_LOW_INTER_EYE_DISTANCE` | OFIQ provider：InterEyeDistance.scalar 小于本 stage 下限（初始 50 / 30） |
+| `OFIQ_SINGLE_FACE_PRESENT_FAILED` | OFIQ provider：SingleFacePresent.scalar < 100（单脸必须正好 100） |
+| `OFIQ_NOT_ASSESSABLE` | OFIQ provider：任一 scalar 为 -1 / 无效（FailureToAssess）；UQS 无效时 score=null |
 
 - `quality.passed == false` 当且仅当 `quality.issues` 非空；`passed == true` 时 `issues` 为 `[]`。
 - 一次评估可以同时返回多个 issue（例如 `TOO_DARK` 与 `BLURRY`）；契约未规定 issue 的排序，客户端不得依赖顺序。
-- `quality.score` 只是 0..100 的启发式展示分，不是阈值判定的唯一依据，也不是 OFIQ 分。
+- 默认 `ofiq` provider 的 `quality.score=UnifiedQualityScore.scalar`（0..100，越高越好，不是概率；无效/=-1 时 null）；heuristic provider 的 `quality.score` 是 0..100 的 `quality-v1` 启发式展示分。OFIQ provider 的 `passed` 还必须满足旧启发式 hard gate（`passed = heuristic.passed && OFIQ issues empty`）。
 
 ### 2.6 EnrollmentStatus
 
@@ -161,7 +167,7 @@ v0.1 只定义 `CONFIG_UPDATED`。
 | 400 | `IMAGE_REQUIRED` | 建档或核验缺少 `image` 文件 part |
 | 404 | `ENROLLMENT_NOT_FOUND` | `DELETE /api/enrollments/{enrollmentId}` 的 ID 不存在 |
 | 409 | `TICKET_ALREADY_ENROLLED` | 建档质量通过后，`ticketCode` 已存在 ACTIVE enrollment [A-10] |
-| 500 | `INTERNAL_ERROR` | 未知异常、存储失败等；不得返回栈、异常类名或内部路径 |
+| 500 | `INTERNAL_ERROR` | 未知异常、存储失败等；默认 OFIQ provider 下 OFIQ 进程缺失、超时、非零退出、CSV 不完整/无效也走此码（不写记录、不回退启发式）；不得返回栈、异常类名或内部路径 |
 
 错误响应 `error` 对象必须有 `code`（上表之一）和中文 `message` 两个字段。HTTP 状态码必须与上表一致。除上表外，契约没有其它错误码。质量不通过（`accepted:false` / `decision:REJECT`）属于业务结果，用 HTTP 200，不是错误响应。
 
@@ -174,11 +180,12 @@ v0.1 只定义 `CONFIG_UPDATED`。
 | 字段 | 类型 | 可空 | 说明 |
 |---|---|---|---|
 | `passed` | boolean | 否 | 质量门禁结论 |
-| `score` | number | 是 | 0..100 的启发式展示分，不是 OFIQ；仅无法评分（如按 [A-1] 以 200 返回的 `IMAGE_UNREADABLE`）可为 `null` |
+| `score` | number | 是 | 默认 ofiq provider：`UnifiedQualityScore.scalar`（0..100，越高越好，不是概率；无效时 null）；heuristic provider：0..100 的 `quality-v1` 启发式展示分。按 [A-1] 以 200 返回的 `IMAGE_UNREADABLE` 为 `null` |
 | `stage` | QualityStage | 否 | `ENROLLMENT` 或 `CAPTURE` |
-| `policyVersion` | string | 否 | 质量策略版本，例如 `quality-v1` |
+| `policyVersion` | string | 否 | 默认 OFIQ provider：`ofiq-1.0.3-policy-v1`；heuristic provider：`quality-v1`。`IMAGE_UNREADABLE` 也跟随 provider |
 | `issues` | QualityIssue[] | 否 | 空数组表示通过；失败时至少一项；每项有 `code`、`message` |
 | `metrics` | QualityMetrics | 否 | 质量度量快照；数值项契约允许在无脸时为 `null` |
+| `ofiq` | OfiqDetails | 是 | 仅 OFIQ provider 实际评估图像时存在（heuristic provider 或 `IMAGE_UNREADABLE` 时省略，`@JsonInclude NON_NULL`）；字段见 §3.1.3 |
 
 #### 3.1.1 QualityMetrics
 
@@ -204,6 +211,21 @@ v0.1 只定义 `CONFIG_UPDATED`。
 | `message` | string | 否 | 给用户看的中文重拍提示，例如 `画面过暗，请补光后重拍` |
 
 客户端必须按 `code` 分支，`message` 文本不保证固定。
+
+#### 3.1.3 OfiqDetails（`quality.ofiq`，可选，仅 OFIQ provider）
+
+`quality.ofiq` 只在 OFIQ provider 实际评估了图像时出现；heuristic provider 与 `IMAGE_UNREADABLE` 响应里该字段省略（即使 policyVersion 同为 `ofiq-1.0.3-policy-v1`）。字段名与序列化结果一致：
+
+| 字段 | 类型 | 可空 | 说明 |
+|---|---|---|---|
+| `libraryVersion` | string | 否 | 从 OFIQSampleApp 日志解析的库版本（一般为 `1.0.3`）；当前代码不强制拦截其他版本 |
+| `version` | string | 否 | `libraryVersion` 的同值别名（两个键都序列化） |
+| `unifiedQualityScore` | number | 是 | UQS.scalar（0..100 越高越好）；无效 / -1 时 `null` |
+| `componentScores` | object<string, number> | 否 | 28 个 measure 的 `.scalar`，以 measure 名为键（含 `UnifiedQualityScore`）；值为 0..100 或 -1（FailureToAssess） |
+| `assessmentTimeMs` | integer | 否 | CSV 的 `assessment_time_in_ms`（OFIQ 内部评估耗时，不是接口 latency） |
+| `failed` | string[] | 否 | scalar 无效（-1 等）的 measure 名；正常为 `[]` |
+
+说明（2026-12-23 OFIQ amendment）：OFIQ provider 保留旧启发式 hard gate，因此 `issues` 可能同时含旧 code（如 `TOO_DARK`）与 `OFIQ_*`。`score` 即使 `passed=false` 仍可为有效的 UQS；`metrics` 仍为旧 FaceAnalysis 的 9 字段，不来自 OFIQ。没有 raw / configSha256 / errors 等字段（09 号研究稿的提案，未实现）。完整说明与请求示例见 [10](10-ofiq-integration.md)。
 
 ### 3.2 ErrorResponse
 

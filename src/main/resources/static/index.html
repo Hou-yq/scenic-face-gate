@@ -56,7 +56,7 @@
       <span class="demo-banner-icon" aria-hidden="true">!</span>
       <div class="demo-banner-copy">
         <p class="demo-banner-title" id="demoBannerTitle">演示原型：活体检测未接入；阈值为初始值未标定；不可用于真实放行</p>
-        <p class="demo-banner-detail">质量评分是启发式指标，不是 OFIQ / ISO 29794-5 合规评价。请仅在本机演示，不要接入真实门禁。</p>
+        <p class="demo-banner-detail">质量评估默认使用 OFIQ 1.0.3（ISO/IEC 29794-5 的参考实现）；阈值未标定，请仅在本机演示，不要接入真实门禁。</p>
       </div>
       <span class="demo-banner-tag">仅演示</span>
     </section>
@@ -86,7 +86,7 @@
       </div>
       <ol class="flow-steps">
         <li class="flow-step"><span class="flow-num" aria-hidden="true">1</span><div><strong>上传照片</strong><small>填写票码并选择照片</small></div></li>
-        <li class="flow-step"><span class="flow-num" aria-hidden="true">2</span><div><strong>质量门禁</strong><small>服务端启发式质量报告</small></div></li>
+        <li class="flow-step"><span class="flow-num" aria-hidden="true">2</span><div><strong>质量门禁</strong><small>OFIQ 统一质量分 + 启发式硬门槛</small></div></li>
         <li class="flow-step"><span class="flow-num" aria-hidden="true">3</span><div><strong>建档 / 比对</strong><small>通过后提取特征模板</small></div></li>
         <li class="flow-step"><span class="flow-num" aria-hidden="true">4</span><div><strong>闸机决策</strong><small>1:1 / 1:N / AUTO 分流</small></div></li>
       </ol>
@@ -422,7 +422,7 @@
   <footer class="page-footer">
     <div class="shell footer-inner">
       <p><strong>景区刷脸通行 · 原型 v0.1</strong><span>本机演示 · 无鉴权 · 单实例 JSON 存储</span></p>
-      <p>活体检测未接入 · 阈值未标定 · 质量评分为启发式参考</p>
+      <p>活体检测未接入 · 阈值未标定 · 质量门禁用 OFIQ 1.0.3</p>
     </div>
   </footer>
 

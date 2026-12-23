@@ -20,5 +20,8 @@
 
 ## 参考但未打包
 
-- OFIQ（BSI，MIT）：本文档只把它列为后续质量评估候选，不在代码/依赖中。
+- OFIQ（BSI，MIT）：现已接入，作为默认质量评估引擎。运行文件放在 gitignore 的 `ofiq/`，来自 eu-LISA 的 OFIQ-PrecompiledBinaries.zip（OFIQ 1.0.3）。
+  - 来源：https://resources.eulisa.europa.eu/research/OFIQ-PrecompiledBinaries.zip ；仓库：https://github.com/BSI-OFIQ/OFIQ-Project
+  - OFIQ 本体 MIT（Copyright (c) 2024 Federal Office for Information Security, Germany）；`ofiq/docs/LICENSE.md` 说明依赖许可；模型/依赖另有各自的 LICENSE.md。
+  - 未改 OFIQ 源码/二进制；运行时为官方预编译 win64 包。
 - SmartJavaAI（geekwenjie，Mulan PSL v2）：只出现在调研与方案讨论中，不在依赖中。

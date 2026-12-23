@@ -11,3 +11,6 @@ data/
 .vscode/
 .javacpp-cache/
 .tmp/
+
+# OFIQ 1.0.3 runtime (win64 binaries + models + conformance images, ~500MB); see docs/10-ofiq-integration.md
+/ofiq/

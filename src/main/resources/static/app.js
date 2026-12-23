@@ -801,6 +801,8 @@ function buildQualityPanel(quality, kickerText) {
   const tone = passed ? 'pass' : 'reject';
   const score = toFiniteNumber(quality.score);
   const clampedScore = score === null ? 0 : Math.max(0, Math.min(100, score));
+  const ofiq = quality.ofiq && typeof quality.ofiq === 'object' ? quality.ofiq : null;
+  const ofiqMode = Boolean(ofiq) || String(quality.policyVersion || '').toLowerCase().startsWith('ofiq');
   const panel = el('section', { class: `quality-panel tone-${tone}`, 'aria-label': title });
 
   panel.appendChild(el('div', { class: 'quality-head' },
@@ -813,7 +815,7 @@ function buildQualityPanel(quality, kickerText) {
       )
     ),
     el('div', { class: 'quality-score' },
-      el('span', { class: 'quality-score-label' }, '启发式质量分'),
+      el('span', { class: 'quality-score-label' }, ofiqMode ? 'OFIQ 统一质量分' : '启发式质量分'),
       el('div', { class: 'quality-score-value' },
         el('strong', {}, score === null ? '—' : score.toFixed(1)),
         el('span', {}, '/ 100')
@@ -827,7 +829,7 @@ function buildQualityPanel(quality, kickerText) {
   panel.appendChild(el('p', { class: 'quality-meta' },
     '策略 ', el('code', {}, quality.stage || '—'),
     ' · 策略版本 ', el('code', {}, quality.policyVersion || '—'),
-    ' · 质量分是启发式展示分，不是 OFIQ 分'
+    ofiqMode ? ' · OFIQ 统一质量分（0–100，越高越好）' : ' · 质量分是启发式展示分，不是 OFIQ 分'
   ));
 
   const issues = Array.isArray(quality.issues) ? quality.issues : [];
@@ -871,6 +873,24 @@ function buildQualityPanel(quality, kickerText) {
     el('h4', { class: 'metrics-title' }, '质量指标 ', el('code', {}, 'metrics')),
     grid
   ));
+
+  if (ofiq) {
+    const comps = ofiq.componentScores && typeof ofiq.componentScores === 'object' ? ofiq.componentScores : {};
+    const wanted = ['UnifiedQualityScore', 'SingleFacePresent', 'InterEyeDistance', 'EyesVisible', 'FaceOcclusionPrevention'];
+    const ogrid = el('div', { class: 'metric-grid' });
+    wanted.forEach((key) => {
+      if (Object.prototype.hasOwnProperty.call(comps, key)) {
+        ogrid.appendChild(el('div', { class: 'metric-item' },
+          el('span', { class: 'metric-label' }, key, el('code', {}, 'OFIQ scalar')),
+          el('strong', { class: 'metric-value' }, fixed(comps[key], 0))
+        ));
+      }
+    });
+    panel.appendChild(el('div', { class: 'metrics-block' },
+      el('h4', { class: 'metrics-title' }, 'OFIQ 分项 ', el('code', {}, ofiq.libraryVersion || ofiq.version || 'ofiq')),
+      ogrid
+    ));
+  }
 
   return panel;
 }

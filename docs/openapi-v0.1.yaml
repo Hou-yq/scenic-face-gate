@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: 景区人脸闸机核验原型 API
   version: 0.1.0
-  description: scenic-face-gate 原型 v0.1 的 HTTP 接口。唯一上位契约是 docs/00-scope-and-contract.md（含 2026-12-23 的 maxEntries 1..100 收紧）；叙述见 docs/03-api-spec.md，数据模型见 docs/04-data-model.md。这是本地演示原型：无鉴权，livenessChecked 恒 false，质量评估为启发式占位，阈值未用现场数据标定。所有时间用 ISO-8601 UTC Z。契约未明确、已由 Lead 于 2026-12-23 裁决采用的细节（03 附录 A 的 A-1..A-18：limit 1..500、包含 REVOKED、重复 DELETE 200、PUT thresholds 部分合并、maxEntries 1..100、multipart 单文件 10MB / 请求 12MB 等）在本文件按同样口径描述。
+  description: scenic-face-gate 原型 v0.1 的 HTTP 接口。唯一上位契约是 docs/00-scope-and-contract.md（含 2026-12-23 的 maxEntries 1..100 收紧）；叙述见 docs/03-api-spec.md，数据模型见 docs/04-data-model.md。这是本地演示原型：无鉴权，livenessChecked 恒 false，默认质量 provider=ofiq（旧启发式 hard gate + OFIQ 1.0.3；阈值未用现场数据标定），heuristic provider 可切回 quality-v1；示例里的 quality-v1 属 heuristic 旧形态，默认 OFIQ 的 policyVersion/score/ofiq 见 docs/10-ofiq-integration.md。所有时间用 ISO-8601 UTC Z。契约未明确、已由 Lead 于 2026-12-23 裁决采用的细节（03 附录 A 的 A-1..A-18：limit 1..500、包含 REVOKED、重复 DELETE 200、PUT thresholds 部分合并、maxEntries 1..100、multipart 单文件 10MB / 请求 12MB 等）在本文件按同样口径描述。
 servers:
 - url: http://localhost:8080
   description: 默认本机地址；端口可由 --server.port 覆盖
@@ -567,7 +567,11 @@ components:
       - TOO_BRIGHT
       - LOW_CONTRAST
       - BLURRY
-      description: 质量 issue code。阈值在 application.yml 的 app.quality.*，不在 API 中。IMAGE_UNREADABLE 按已裁决的 03 A-1 处理：两个端点都走 200 质量失败，quality.issues 含该 code。
+      - OFIQ_LOW_UNIFIED_QUALITY_SCORE
+      - OFIQ_LOW_INTER_EYE_DISTANCE
+      - OFIQ_SINGLE_FACE_PRESENT_FAILED
+      - OFIQ_NOT_ASSESSABLE
+      description: 质量 issue code。阈值在 application.yml 的 app.quality.* 与 OFIQ app.quality.ofiq.*（不在 API 中）。默认 provider=ofiq 时旧启发式 issue 仍保留并追加 4 个 OFIQ_*。IMAGE_UNREADABLE 按 03 A-1：两个端点都走 200 质量失败，quality.issues 含该 code。
     EnrollmentStatus:
       type: string
       enum:
@@ -795,12 +799,12 @@ components:
           - 'null'
           minimum: 0
           maximum: 100
-          description: 0..100 的启发式展示分，不是 OFIQ；无法评分时可 null。
+          description: 默认 ofiq provider = UnifiedQualityScore.scalar（0..100，越高越好，不是概率；无效时 null）；heuristic provider = 0..100 的 quality-v1 启发式展示分；无法评分时可 null。
         stage:
           $ref: '#/components/schemas/QualityStage'
         policyVersion:
           type: string
-          description: 质量策略版本，例如 quality-v1。
+          description: 默认 OFIQ provider 为 ofiq-1.0.3-policy-v1；heuristic provider 为 quality-v1。IMAGE_UNREADABLE 也跟随 provider。
         issues:
           type: array
           items:
@@ -808,6 +812,48 @@ components:
           description: 质量不通过时命中一个或多个；通过时为空数组 []。
         metrics:
           $ref: '#/components/schemas/QualityMetrics'
+        ofiq:
+          $ref: '#/components/schemas/OfiqDetails'
+          description: 仅默认 OFIQ provider 实际评估图像时存在；heuristic provider 或 IMAGE_UNREADABLE 时省略（@JsonInclude NON_NULL）。
+    OfiqDetails:
+      type: object
+      additionalProperties: false
+      required:
+      - libraryVersion
+      - version
+      - unifiedQualityScore
+      - componentScores
+      - assessmentTimeMs
+      - failed
+      description: 仅 OFIQ provider 实际评估图像时的 quality.ofiq；heuristic / IMAGE_UNREADABLE 时不存在。
+      properties:
+        libraryVersion:
+          type: string
+          description: 从 OFIQSampleApp 日志解析的库版本（一般 1.0.3）。
+        version:
+          type: string
+          description: libraryVersion 的同值别名，两者都序列化。
+        unifiedQualityScore:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 100
+          description: UQS.scalar；无效 / -1 时为 null。
+        componentScores:
+          type: object
+          description: 28 个 measure 的 .scalar，以 measure 名为键（含 UnifiedQualityScore）；值可为 -1（FailureToAssess）。
+          additionalProperties:
+            type: number
+        assessmentTimeMs:
+          type: integer
+          minimum: 0
+          description: OFIQ CSV 的 assessment_time_in_ms（内部评估耗时，不是接口 latency）。
+        failed:
+          type: array
+          items:
+            type: string
+          description: scalar 无效（-1 等）的 measure 名；正常为 []。
     HealthResponse:
       type: object
       additionalProperties: false
@@ -1137,7 +1183,7 @@ components:
         image:
           type: string
           format: binary
-          description: 人脸照片文件 part。缺失 -> 400 IMAGE_REQUIRED。图片字节仅在内存处理，不落盘。
+          description: 人脸照片文件 part。缺失 -> 400 IMAGE_REQUIRED。图片字节通常仅在内存处理；默认 OFIQ provider 的请求内临时副本例外：写 java.io.tmpdir/scenic-ofiq-* 并在 finally 删除（见 docs/10 §8）。
         ticketCode:
           type: string
           minLength: 1
