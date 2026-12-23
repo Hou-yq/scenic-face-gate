@@ -1,5 +1,9 @@
 # 景区刷脸通行原型 · scenic-face-gate
 
+[![CI](https://github.com/Hou-yq/scenic-face-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/Hou-yq/scenic-face-gate/actions/workflows/ci.yml)
+
+仓库：<https://github.com/Hou-yq/scenic-face-gate>
+
 v0.1（2026-12-23）｜ Java 21 · Spring Boot 3.5.16 · OpenCV (bytedeco) YuNet + SFace
 
 一个**本地可运行的原型**，验证这条链路：
