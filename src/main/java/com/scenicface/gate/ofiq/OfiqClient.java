@@ -1,6 +1,7 @@
 package com.scenicface.gate.ofiq;
 
 import com.scenicface.gate.config.QualityProperties;
+import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -12,6 +13,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -48,6 +50,50 @@ public class OfiqClient {
 
     public OfiqClient(QualityProperties properties) {
         this.properties = properties;
+    }
+
+    /**
+     * Startup check for the default OFIQ provider: fail fast with a Chinese message when the
+     * local OFIQ 1.0.3 installation is incomplete, instead of waiting for the first upload.
+     * Runs only when the configured provider is "ofiq" (the OfiqClient bean also exists in
+     * heuristic mode, where missing OFIQ files are irrelevant).
+     */
+    @PostConstruct
+    void validateInstallation() {
+        String provider = properties.getProvider();
+        if (provider == null || !"ofiq".equals(provider.trim().toLowerCase(Locale.ROOT))) {
+            return;
+        }
+        Path home = Path.of(properties.getOfiq().getHome()).toAbsolutePath().normalize();
+        Path exe = home.resolve("win64").resolve("OFIQSampleApp.exe");
+        Path config = home.resolve("data").resolve("ofiq_config.jaxn");
+        Path model = home.resolve("data").resolve("models").resolve("unified_quality_score")
+                .resolve("magface_iresnet50_norm.onnx");
+        List<Path> missing = new ArrayList<>();
+        for (Path path : List.of(exe, config, model)) {
+            if (!Files.isRegularFile(path) || !isNonEmpty(path)) {
+                missing.add(path);
+            }
+        }
+        if (!missing.isEmpty()) {
+            StringBuilder message = new StringBuilder();
+            message.append("OFIQ 质量门禁资源不完整（app.quality.provider=ofiq），应用启动中止。缺少或无效的文件：");
+            for (Path path : missing) {
+                message.append(System.lineSeparator()).append("  - ").append(path);
+            }
+            message.append(System.lineSeparator())
+                    .append("请先运行 start.cmd bootstrap（或 scripts\\bootstrap.ps1）下载 OFIQ 1.0.3 资源；")
+                    .append("如只需临时使用启发式质量门禁，可加参数 --app.quality.provider=heuristic。");
+            throw new IllegalStateException(message.toString());
+        }
+    }
+
+    private static boolean isNonEmpty(Path path) {
+        try {
+            return Files.size(path) > 0L;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /**

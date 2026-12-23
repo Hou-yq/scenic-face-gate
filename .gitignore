@@ -1,6 +1,8 @@
 # build output
 target/
 .m2repo/
+# local bootstrapped runtime (JDK, maven wrapper home, temp, download cache)
+.runtime/
 # downloaded models (large; fetch with node scripts/fetch-models.mjs)
 models/
 # local run state

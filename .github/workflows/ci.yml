@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The prototype uses Windows native OpenCV/JavaCPP artifacts and OFIQSampleApp.exe.
+    # The real OFIQ integration test is opt-in (OFIQ_INTEGRATION=true), so CI runs the 81-test
+    # suite with that single test skipped and no 500MB OFIQ runtime download.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          architecture: x64
+      - name: Download OpenCV face models for the engine tests
+        run: node scripts/fetch-models.mjs
+      - name: Run tests
+        run: .\mvnw.cmd -B -ntp test

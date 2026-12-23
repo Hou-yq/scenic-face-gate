@@ -1,5 +1,8 @@
 server:
   port: 8080
+  # Bind to loopback by default: the prototype has no authentication.
+  # For a LAN demo set SERVER_ADDRESS=0.0.0.0 (only on a trusted network).
+  address: ${SERVER_ADDRESS:127.0.0.1}
   error:
     include-stacktrace: never
     include-message: never

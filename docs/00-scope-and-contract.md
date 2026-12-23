@@ -165,7 +165,7 @@
 
 ## 7. 技术栈 / 目录
 
-- Java 21 + Spring Boot 3.5.16（web + validation），Maven（`D:\Softwares\maven\apache-maven-3.9.9\bin\mvn.cmd`，local repo 在项目 `.m2repo`，由 `.mvn/maven.config` 指定）。
+- Java 21 + Spring Boot 3.5.16（web + validation），Maven Wrapper `mvnw.cmd`/`mvnw`（Maven 3.9.9；`.mvn/maven.config` 指定项目内相对 `.m2repo`；JDK 由 `start.cmd` 的 bootstrap 放到 `.runtime\jdk`）。
 - 视觉：OpenCV Java (org.bytedeco:opencv 4.11.0-1.5.12，native windows-x86_64)；YuNet（face_detection_yunet_2023mar.onnx，232KB）+ SFace（face_recognition_sface_2021dec.onnx，~37MB）。模型存 `models/`（gitignore），用 `node scripts/fetch-models.mjs` 下。
 - 前端：`src/main/resources/static/` 纯静态 HTML/CSS/JS（无构建步骤、无外网 CDN），由 Spring Boot 托管。
 - 状态：`./data/state.json`（gitignore），启动加载、每次变更原子写。

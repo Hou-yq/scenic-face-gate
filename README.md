@@ -16,31 +16,23 @@ v0.1（2026-12-23）｜ Java 21 · Spring Boot 3.5.16 · OpenCV (bytedeco) YuNet
 - **演示 UI**：`/`（游客建档 / 闸机核验 / 后台设置 三个 Tab，无外网依赖）。
 - **健康检查** `GET /api/health` → 汇报 engine、modelVersion、`livenessChecked:false`。
 
-## 快速开始（本机 Windows）
+## 快速开始（Windows 10/11 x64）
 
-环境（本机已放好）：
+在仓库根目录运行（或直接双击）：
 
-- JDK：`D:\Softwares\Java\microsoft-jdk-21\jdk-21.0.13.1+2`（**要用这个较新的 JDK**：旧 `D:\Softwares\Java\21` 是 21.0.2，自带 msvcp140 14.31 太老，OpenCV JNI 会报 `DLL initialization routine failed`）。
-- Maven：`D:\Softwares\maven\apache-maven-3.9.9\bin\mvn.cmd`；项目 `.mvn/maven.config` 把本地仓库放在 `.m2repo/`（不写 C 盘）。
-- 磁盘：模型在 `models/`（gitignore）；缓存 `.javacpp-cache/`、状态 `data/`（gitignore）；OFIQ 运行文件在 `ofiq/`（gitignore，约 500 MB）。
-- OFIQ 1.0.3：下载 [eu-LISA OFIQ-PrecompiledBinaries.zip](https://resources.eulisa.europa.eu/research/OFIQ-PrecompiledBinaries.zip)，解压到项目 `ofiq/`，需有 `ofiq/win64/OFIQSampleApp.exe`、`ofiq/data/ofiq_config.jaxn`、`ofiq/data/models/`。缺失时默认 OFIQ provider 的质量请求返回 500 `INTERNAL_ERROR`，不会静默回退。
+    start.cmd
 
-```bat
-rem 0. 先按上条把 OFIQ 1.0.3 解压到 ofiq/（首次；目录已 gitignore）
+它会自动完成首次准备并启动服务：下载 Microsoft OpenJDK 21 → Maven Wrapper 取 Maven 3.9.9 → 下载 YuNet/SFace 模型（39MB）→ 下载并解包 eu-LISA 的 OFIQ 1.0.3 预编译运行时（约 1GB zip）→ 打包 → 启动。
+浏览器打开 http://localhost:8080 ；Ctrl+C 停止。
 
-rem 1. 下载模型（约 39MB，已存在会跳过）
-node scripts\fetch-models.mjs
+- 首次需联网（下载约 1.3GB；无需管理员权限，不写 C 盘），之后重跑同样的命令只做检查和复用；已有资源自动跳过。
+- 不需要手工安装 Maven/JDK/Node/Python；离线可用 -JdkZip / -OfiqZip（见运行手册）。
+- 其它模式：start.cmd test（默认 81 tests）、start.cmd build、start.cmd bootstrap、start.cmd --help。
+- 常用环境变量：PORT（默认 8080）、APP_STATE_FILE、OFIQ_INTEGRATION=true（跑实 OFIQ 集成测试）、APP_QUALITY_PROVIDER=heuristic（切回旧门禁）、SERVER_ADDRESS=0.0.0.0（局域网演示；默认只监听本机 127.0.0.1，因为无鉴权）。
+- 默认 provider=ofiq 下每次建档/核验都会启动一次 OFIQSampleApp.exe：**单请求约 6 s**（约 5.5 s 模型初始化 + 0.4–0.6 s 评估）。阈值未标定，仅原型。
+- 下载/解压的 JDK、Maven 缓存、临时文件都在 .runtime\；模型在 models\，OFIQ 在 ofiq\（均 gitignore）。
 
-rem 2. 清理 → 全量测试 → 打包（默认测试跳过 OFIQ 真实集成，约 30 秒）
-scripts\build.cmd clean package
-
-rem 3. 启动 → 浏览器打开 http://localhost:8080
-scripts\run.cmd
-```
-
-两个脚本使用较新的 JDK；JavaCPP 的 native 解包目录被重定向到项目 `.javacpp-cache/`，临时目录为 `D:\Documents\temp`（不占 C 盘）。`scripts\run.cmd` 可用 `set PORT=8090` 覆盖端口。
-
-默认 `provider=ofiq` 下每次建档/核验都会启动一次 `OFIQSampleApp.exe`：**单请求约 6 s**（约 5.5 s 模型初始化 + 0.4–0.6 s 评估；`timeout-ms` 默认 120000）。需要快但旧语义时，可 `--app.quality.provider=heuristic` 或 `APP_QUALITY_PROVIDER=heuristic` 切回旧启发式门禁。真实 OFIQ 集成测试：装好 `ofiq/` 后设 `OFIQ_INTEGRATION=true`（或 `-Dofiq.integration=true`）再跑 `scripts\build.cmd test`。
+**完整启动/维护/故障排查见 [docs/11-delivery-runbook.md](docs/11-delivery-runbook.md)。** 开发命令仍可用 scripts\build.cmd test / scripts\build.cmd -q -DskipTests package。
 
 ## 已跑过的验证
 
@@ -136,4 +128,5 @@ ofiq/                 OFIQ 1.0.3 运行时（gitignore；win64/ + data/，下载
 - [docs/08-acceptance-report.md](docs/08-acceptance-report.md) — QA 独立验收报告（OFIQ 接入前快照）
 - [docs/09-ofiq-policy-research.md](docs/09-ofiq-policy-research.md) — OFIQ 政策 / 阈值研究（接入前建议稿）
 - [docs/10-ofiq-integration.md](docs/10-ofiq-integration.md) — OFIQ 1.0.3 接入说明（默认 provider、阈值表、切换、失败语义、隐私注意）
+- [docs/11-delivery-runbook.md](docs/11-delivery-runbook.md) — **一键启动 start.cmd、首次下载、维护与排障手册**
 - [NOTICE.md](NOTICE.md) — 模型、样例与依赖的许可
